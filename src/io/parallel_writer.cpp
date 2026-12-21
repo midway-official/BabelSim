@@ -44,8 +44,8 @@ template <typename T, typename WriteValue>
 void writeField(const std::filesystem::path& time_directory, const Field<T>& field,
                 const ParallelContext& parallel, int components, WriteValue write_value) {
     const Mesh& mesh = field.mesh();
-    if (field.location() != FieldLocation::Cell || field.name().empty()) {
-        throw std::invalid_argument("parallel result output requires a named cell field");
+    if (field.location() == FieldLocation::Vertex || field.name().empty()) {
+        throw std::invalid_argument("parallel result output requires a named cell or face field");
     }
     ensureDirectory(time_directory, parallel);
     const auto path = rankDirectory(time_directory, parallel.rank) / (field.name() + ".csv");
@@ -58,9 +58,11 @@ void writeField(const std::filesystem::path& time_directory, const Field<T>& fie
         output << ",value" << component;
     }
     output << '\n' << std::setprecision(17);
-    for (Index cell : detail::meshData(mesh).owned_cells) {
-        const Vec3& centre = mesh.cellCentre(cell);
-        output << detail::globalCellId(mesh, cell) << ',' << centre.x << ',' << centre.y << ','
+    const bool face=field.location()==FieldLocation::Face;
+    for (Index cell : face ? detail::meshData(mesh).owned_faces : detail::meshData(mesh).owned_cells) {
+        if (face && detail::faceOwnerRank(mesh,cell)!=parallel.rank) continue;
+        const Vec3& centre = face ? mesh.faceCentre(cell) : mesh.cellCentre(cell);
+        output << (face ? detail::globalFaceId(mesh,cell) : detail::globalCellId(mesh, cell)) << ',' << centre.x << ',' << centre.y << ','
                << centre.z;
         write_value(output, detail::fieldData(field)[cell]);
         output << '\n';
@@ -142,6 +144,9 @@ void writeOwnedResultMetadata(const std::filesystem::path& time_directory, const
            << "ranks " << parallel.size << '\n'
            << "global_cell_count " << mesh.globalCellCount() << '\n'
            << "owned_cells " << detail::ownedCellCount(mesh) << '\n';
+    if (std::any_of(fields.begin(),fields.end(),[](const auto& f){return f.location==FieldLocation::Face;})) {
+        output<<"global_face_count "<<mesh.globalFaceCount()<<'\n';
+    }
     for (const FieldOutputInfo& field : fields) {
         if (field.name.empty() || field.type.empty()) {
             throw std::invalid_argument("result metadata field is incomplete");

@@ -59,30 +59,38 @@ def main() -> int:
         encoding="utf-8")
     (args.output / "numerics/methods.bs").write_text(
         "time steady\n"
-        "equation.momentum.interpolation linear\n"
-        f"equation.momentum.gradient {args.gradient}\n"
-        f"equation.momentum.convection {args.convection}\n"
-        "equation.momentum.diffusion orthogonal\n"
-        "equation.pressureCorrection.interpolation linear\n"
-        f"equation.pressureCorrection.gradient {args.gradient}\n"
-        f"equation.pressureCorrection.convection {args.convection}\n"
-        "equation.pressureCorrection.diffusion orthogonal\n",
+        "\nequation momentum {\n"
+        f"    gradient {args.gradient}\n"
+        f"    convection {args.convection}\n"
+        "    diffusion orthogonal\n}\n"
+        "\nequation pressureCorrection {\n"
+        f"    gradient {args.gradient}\n"
+        "    diffusion orthogonal\n}\n",
         encoding="utf-8")
     (args.output / "numerics/solution.bs").write_text(
-        f"maxIterations {args.max_iterations}\n"
-        f"velocityRelaxation {args.velocity_relaxation:.17g}\n"
-        f"pressureRelaxation {args.pressure_relaxation:.17g}\n"
-        "continuityTolerance 1e-10\nvelocityTolerance 2e-7\n"
-        "equation.momentum.kspType bcgs\n"
-        "equation.momentum.pcType bjacobi\n"
-        "equation.momentum.absoluteTolerance 1e-13\n"
-        "equation.momentum.relativeTolerance 1e-9\n"
-        "equation.momentum.maxIterations 2000\n"
-        "equation.pressureCorrection.kspType cg\n"
-        "equation.pressureCorrection.pcType hypre\n"
-        "equation.pressureCorrection.absoluteTolerance 1e-13\n"
-        "equation.pressureCorrection.relativeTolerance 1e-9\n"
-        "equation.pressureCorrection.maxIterations 2000\n",
+        "coupling {\n"
+        f"    maxIterations {args.max_iterations}\n"
+        f"    velocityRelaxation {args.velocity_relaxation:.17g}\n"
+        f"    pressureRelaxation {args.pressure_relaxation:.17g}\n"
+        "}\n\n"
+        "convergence {\n"
+        "    continuity 1e-10\n"
+        "    velocity 2e-7\n"
+        "}\n\n"
+        "linearSolver momentum {\n"
+        "    method bicgstab\n"
+        "    preconditioner blockJacobi\n"
+        "    absoluteTol 1e-13\n"
+        "    relativeTol 1e-9\n"
+        "    maxIterations 2000\n"
+        "}\n\n"
+        "linearSolver pressureCorrection {\n"
+        "    method cg\n"
+        "    preconditioner hypre\n"
+        "    absoluteTol 1e-13\n"
+        "    relativeTol 1e-9\n"
+        "    maxIterations 2000\n"
+        "}\n",
         encoding="utf-8")
 
     xy = coordinates(args.cells, args.cluster)

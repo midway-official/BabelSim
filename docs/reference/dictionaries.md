@@ -1,81 +1,148 @@
 # 算例字典参考
 
-[配置参考](README.md) · [算例管理](../user-guide/case-management.md)
-
-## 通用语法
-
-每行一个 `key value...`，空白分词，`#` 开始注释。普通参数字典不使用花括号、引号、分号或表达式。字段名与枚举大小写敏感。必需值缺失、重复项、未知项、错误数字和未被求解器消费的配置会报错。
-
-数字需满足各项有限性与范围要求。参数接口的布尔值允许 `true/yes/on/1` 和 `false/no/off/0`，布尔词不区分大小写；具体读取为整数的参数仍必须使用其指定整数形式。
-
-## case.bs
-
-| 键 | 必需/默认 | 含义与约束 |
-| --- | --- | --- |
-| `solver` | 必需 | 已链接的求解器注册名 |
-| `mesh` | 必需 | 原生 mesh 3 文件路径 |
-| `fields` | 必需 | 直接存放 `<name>.field` 的目录 |
-| `physics` | 必需 | 物理参数字典路径 |
-| `methods` | 必需 | 数值离散字典路径 |
-| `solution` | 必需 | 算法与线性配置字典路径 |
-| `control` | 必需 | 时间字典路径 |
-| `output` | 必需 | 写出字典路径，可采用默认内容 |
-| `ghostLayers` | `3` | 幽灵单元层数，整数且至少 3 |
-
-输入路径按算例根目录解析，可以指定绝对输入路径；交付推荐使用相对路径以便搬迁。路径格式不支持带空格的引号字符串。`fields` 不会自动追加 `/initial`。
+## 标准目录
 
 ```text
-solver piso
-mesh mesh/domain.mesh
-fields fields/initial
-physics physics/model.bs
-methods numerics/methods.bs
-solution numerics/solution.bs
-control control.bs
-output output.bs
-ghostLayers 3
+case/
+├── case.bs
+├── mesh/                 # 一个 .mesh 文件
+├── fields/initial/       # 初始场文件
+├── physics/model.bs      # 一个物性字典
+├── numerics/methods.bs
+├── numerics/solution.bs
+├── control.bs
+└── output.bs
 ```
+
+采用该目录时，`case.bs` 只需声明求解器：
+
+```text
+solver heat
+```
+
+多个网格或物性字典会造成自动发现歧义。此时显式指定路径，路径相对于算例根目录：
+
+```text
+solver heat
+mesh mesh/copper.mesh
+physics physics/copper.bs
+```
+
+```bash
+babelsim-solve -case case -check
+babelsim-solve -case case -show-config
+babelsim-solve -case case -run baseline
+```
+
+`-check` 使用正式求解器的模型约束检查字段、边界、方程和配置。`-show-config` 还会打印生效值、默认值和来源。
+
+配置文件按行解析。`#` 开始注释，花括号组织命名块，块路径在内部展开为点号分隔的键。重复项、未知键、缺少必需值和错误数值都会报告文件名与行号。
 
 ## control.bs
 
-| 键 | 必需/默认 | 约束 |
-| --- | --- | --- |
-| `startTime` | 必需 | 有限数值 |
-| `endTime` | 必需 | 有限，且不小于 startTime |
-| `deltaT` | 必需 | 有限正数，步数须在可表示范围内 |
+```text
+startTime 0
+endTime 1
+deltaT 0.01
+```
 
-Euler 时间驱动可截短最后一步。BDF2 的当前配置驱动要求区间是固定步长的整数倍，否则报 `BDF2 requires an integral number of uniform time steps`。公开低层时间算子能够使用上一时间步长度，这不改变当前配置驱动的限制。
-
-`time steady` 在 methods 中选择，不写在 control。稳态 SIMPLE 不通过物理步循环推进；热传导/输运的 steady 装配仍由非空 control 时间区间触发。
+`deltaT` 必须为正数，`endTime` 不得早于 `startTime`。Euler 和 BDF2 都可截短最后一步到 `endTime`。BDF2 的第一步自动以 Euler 启动。
 
 ## output.bs
 
-| 键 | 默认 | 含义 |
-| --- | --- | --- |
-| `directory` | `results` | 相对算例根目录的输出位置 |
-| `timeName` | `final` | 单个非数字运行名；命令行 -time 可覆盖 |
-| `writeInterval` | `1` | 按物理时间步编号写出间隔，正整数 |
-| `writeFields` | 空 | 空时默认选择从文件加载的单元场；否则限定字段列表 |
-| `excludeFields` | 空 | 取消所列场的默认输出选择 |
-
-接受兼容别名 `time_name`、`fields`、`exclude`，分别对应 `timeName`、`writeFields`、`excludeFields`。新文档统一使用表中的正式写法，同一参数不要通过两个名称重复定义。
-
-输出目录必须为相对路径且不包含 `.` 或 `..` 组件。`timeName` 与求解 `-time` 的运行名必须为单组件，不能是纯数值、`all` 或 `latest`。空文件可使用输出默认值，case 的 `output` 文件路径本身仍为必需。
-
 ```text
+run baseline
 directory results
-timeName baseline
-writeInterval 5
-writeFields U p mut
-excludeFields wallDistance
+writeInterval 10
+writeFields T U p
+excludeFields pPrime
 ```
 
-这里 `mut` 必须确实由启用的模型创建；层流算例中不能保留这个不存在的输出场。程序创建的单元场可由 `Case::output(field)` 显式选择；面场当前不支持写入此结果格式。
+`run` 是默认运行名，可由求解器的 `-run` 覆盖。结果位于 `results/<run>/`。已保存的物理时刻位于 `results/<run>/<time>/`，最近一次显式写出的快照位于 `results/<run>/rank-*/`。
 
-## physics、methods、solution
+默认写出输入文件加载的场。求解器可以推荐额外字段。设置 `writeFields` 后只写该列表。也可按位置使用 `cellFields` 和 `faceFields`，二者不能与 `writeFields` 混用。`excludeFields` 总是排除字段，优先级最高。
 
-物理键依赖实际 solver 和 turbulenceModel，见[物理参数](physical-models.md)。methods 使用完整的逐方程配置，solution 使用算法控制和逐方程线性配置，见[数值配置](numerical-controls.md)。没有“所有求解器都生效”的物理或算法参数全集文件；新增 C++ 求解器自行声明并消费相应参数。
+```text
+cellFields U p k omega
+faceFields phi
+boundaryFields p U
+patches inlet outlet wall
+```
 
-## 错误定位
+边界输出使用指定场在列出的物理 patch 上的值。
 
-错误通常包含文件、键或配置名称。先检查 `case.bs` 路径，再检查该文件里的准确拼写与值。多个实例写入同一结果位置、旧字典项未删除或新场未配置全部 patch，均会破坏复现或触发校验。
+### monitor 监测量
+
+```text
+monitor outletFlow {
+    type fluxSum
+    field phi
+    patch outlet
+    interval 1
+}
+
+monitor pressureDrop {
+    type pressureDifference
+    field p
+    patches inlet outlet
+    interval 5
+}
+```
+
+监测量写入 `results/<run>/monitors/<name>.csv`。支持 `probe`、`residual`、`fluxSum`、`surfaceAverage`、`surfaceIntegral`、`pressureDifference`、`pressureForce` 和 `pressureMoment`。`probe` 需要 `position (x y z)`，`residual` 需要求解器注册同名指标。`fluxSum` 接受已经乘过面积的面标量通量。`pressureDifference` 需要两个 patch。`pressureMoment` 需要压力场和参考位置。所有 monitor 都可设置正整数 `interval`。
+
+## case.bs 的 restart
+
+Snapshot 重启加载指定时刻的场值：
+
+```text
+restart {
+    run baseline
+    time latest
+    mode snapshot
+    fields U p
+}
+```
+
+`fields` 可省略，默认恢复所有输入文件加载的场。Checkpoint 恢复全部场和历史，不可同时列出 `fields`：
+
+```text
+restart {
+    run baseline
+    time latest
+    mode checkpoint
+}
+```
+
+通过 output 中的 `checkpointInterval` 设置检查点间隔。检查点保存在 `results/<run>/checkpoints/<time>/`，会恢复已登记的时间历史。Checkpoint 重启必须使用相同的时间离散方法，并由求解器重新登记对应历史场。两种重启方式都按全局编号读取数据。
+
+## physics 参数
+
+标量、整型、布尔和字符串可以按键和值声明。结构化参数支持向量、张量和数值列表：
+
+```text
+density 1
+gravity (0 -9.81 0)
+conductivity (10 0 0  0 20 0  0 0 30)
+values (1 2 3 4)
+sourceTable data/source.csv
+```
+
+表格第一列为坐标，后续列为数值。行必须按坐标严格递增，查询时线性插值，超出范围时取端点值。
+
+## field 文件
+
+```text
+field T {
+    type scalar
+    location cell
+    internal uniform (0)
+    boundary {
+        hot  { type fixedValue value uniform (1) }
+        cold { type fixedValue value uniform (0) }
+        wall { type zeroGradient }
+    }
+}
+```
+
+`value uniform (...)` 表示常量边界值。`value table file.csv` 按时间插值。`value file face.csv` 按全局面编号读取空间边界值。内置边界类型包括 `fixedValue`、`fixedGradient`、`zeroGradient`、`symmetry` 和 `inletOutlet`。`inletOutlet` 需要物理模型提供边界通量上下文。

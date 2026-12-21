@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -98,6 +99,7 @@ public:
 
     // Ordinary C++ value copy: independent values and boundary data; shared mesh.
     // Example: const VectorField previous = U;  (no &, so this is a snapshot).
+    Field snapshot() const { return Field(*this); }
     Field(const Field&) = default;
     Field(Field&&) noexcept = default;
     // Assignment copies values, never rebinds mesh/name/boundary constraints.
@@ -113,6 +115,8 @@ public:
         requireCompatible(snapshot, "field snapshot restore");
         m_values = snapshot.m_values;
         m_boundaries = snapshot.m_boundaries;
+        m_boundary_sources=snapshot.m_boundary_sources;
+        m_boundary_time=snapshot.m_boundary_time;
         m_calculated_boundary = snapshot.m_calculated_boundary;
         m_boundary_trace = snapshot.m_boundary_trace;
         m_boundary_flux = snapshot.m_boundary_flux;
@@ -248,9 +252,19 @@ public:
         m_halo_valid = a.m_halo_valid && b.m_halo_valid;
     }
 
+    using BoundarySource = std::function<T(Index,double)>;
+    void setBoundarySource(Index patch, BoundarySource source) {
+        requireCellBoundary(patch);
+        if (m_boundary_sources.empty()) m_boundary_sources.resize(m_boundaries.size());
+        m_boundary_sources.at(patch)=std::move(source);
+    }
+    bool hasBoundarySources() const { return !m_boundary_sources.empty(); }
+    double boundaryTime() const { return m_boundary_time; }
+    void setBoundaryTime(double t) { m_boundary_time=t; }
     void setBoundary(Index patch, BoundaryCondition<T> condition) {
         requireCellBoundary(patch);
         if (m_calculated_boundary) throw std::logic_error("calculated field has boundary traces, not equation constraints");
+        if (!m_boundary_sources.empty()) m_boundary_sources.at(patch)={};
         m_boundaries[static_cast<std::size_t>(patch)] = std::move(condition);
     }
     BoundaryCondition<T>& boundary(Index patch) {
@@ -285,6 +299,10 @@ public:
 
     // inletOutlet 是依赖面通量符号的混合数学约束。保存求值上下文的快照；
     // eqn 的对流项自动提供它，独立数学操作也可由调用者显式设置。
+    bool needsBoundaryFlux() const {
+        return !m_calculated_boundary && std::any_of(m_boundaries.begin(),m_boundaries.end(),
+            [](const auto& bc){return bc.type==BoundaryType::InletOutlet;});
+    }
     void setBoundaryFlux(const Field<double>& flux) {
         cacheBoundaryFlux(flux);
     }
@@ -294,14 +312,18 @@ private:
         if (m_location != FieldLocation::Cell || &flux.mesh() != m_mesh ||
             flux.location() != FieldLocation::Face)
             throw std::invalid_argument("boundary flux must be a face field on the same mesh");
-        m_boundary_flux = flux.m_values;
+        if (needsBoundaryFlux()) m_boundary_flux = flux.m_values;
+        else m_boundary_flux.clear();
     }
 
     BoundaryCondition<T> faceCondition(Index face,
         double outward_flux = std::numeric_limits<double>::quiet_NaN()) const {
         if (!m_mesh->boundaryFace(face)) throw std::invalid_argument("expected boundary face");
         if (m_calculated_boundary) return BoundaryCondition<T>::fixedValue(m_boundary_trace.at(face));
-        auto condition = boundary(m_mesh->boundaryPatch(face));
+        const auto patch=m_mesh->boundaryPatch(face);
+        auto condition = boundary(patch);
+        if (!m_boundary_sources.empty() && m_boundary_sources[patch])
+            condition.value=m_boundary_sources[patch](face,m_boundary_time);
         if (condition.type == BoundaryType::InletOutlet) {
             if (!std::isfinite(outward_flux)) {
                 if (m_boundary_flux.empty())
@@ -383,12 +405,31 @@ private:
     // Only halo exchange can refresh ghost entries through a const field.
     mutable std::vector<T> m_values;
     std::vector<BoundaryCondition<T>> m_boundaries;
+    std::vector<BoundarySource> m_boundary_sources;
+    double m_boundary_time=0;
     bool m_calculated_boundary = false;
     std::vector<T> m_boundary_trace;
     mutable std::vector<double> m_boundary_flux;
     // 仅由 Field 与计算后端维护。Solver 看见的仍是完整数学场，不接触 ghost 状态。
     mutable bool m_halo_valid = false;
 };
+
+// Named fields can expose their location to overload resolution. Storage,
+ // snapshots and arithmetic are shared with ordinary Field<T>.
+template<class T, FieldLocation Location>
+class LocatedField final : public Field<T> {
+public:
+    LocatedField(const Mesh& mesh, std::string name, T initial={})
+        : Field<T>(mesh,Location,std::move(name),initial) {}
+    LocatedField(const Mesh&&, std::string, T = {}) = delete;
+    using Field<T>::operator=;
+};
+using CellScalarField = LocatedField<double,FieldLocation::Cell>;
+using FaceScalarField = LocatedField<double,FieldLocation::Face>;
+using CellVectorField = LocatedField<Vec3,FieldLocation::Cell>;
+using FaceVectorField = LocatedField<Vec3,FieldLocation::Face>;
+using CellTensorField = LocatedField<Tensor3,FieldLocation::Cell>;
+using FaceTensorField = LocatedField<Tensor3,FieldLocation::Face>;
 
 using ScalarField = Field<double>;
 using VectorField = Field<Vec3>;

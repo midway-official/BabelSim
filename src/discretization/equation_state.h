@@ -28,6 +28,7 @@ struct Equation<T>::Storage {
         ScalarField iterate;
         std::optional<VectorField> gradient;
         DiffusionMethod method;
+        std::optional<ScalarField> tangential{};
     };
     struct DiffusionContribution {
         std::shared_ptr<const DiffusionSnapshot> snapshot;

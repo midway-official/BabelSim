@@ -24,6 +24,8 @@ struct ResultField {
 struct ResultData {
     std::string time_name;
     Index global_cell_count = 0;
+    Index global_face_count = 0;
+    std::vector<Vec3> cell_centres, face_centres;
     std::vector<ResultField> fields;
     // Version 3: variable-length cell vertex provenance indexed by global cell id.
     // The old fixed-size vector is retained solely for reading version 2 result

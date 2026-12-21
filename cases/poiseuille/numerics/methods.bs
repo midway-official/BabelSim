@@ -1,9 +1,10 @@
 time steady
-equation.momentum.interpolation linear
-equation.momentum.gradient greenGauss
-equation.momentum.convection upwind
-equation.momentum.diffusion orthogonal
-equation.pressureCorrection.interpolation linear
-equation.pressureCorrection.gradient greenGauss
-equation.pressureCorrection.convection upwind
-equation.pressureCorrection.diffusion orthogonal
+
+equation momentum {
+    convection upwind
+    diffusion orthogonal
+}
+
+equation pressureCorrection {
+    diffusion orthogonal
+}

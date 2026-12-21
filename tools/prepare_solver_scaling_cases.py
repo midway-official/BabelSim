@@ -36,27 +36,27 @@ def main():
         heat.write_case(base, mesh)
         info.update(case=str(base), meshBytes=mesh.stat().st_size)
         (base / 'generation.json').write_text(json.dumps(info, indent=2) + '\n')
-        variant(base, root / f'heat{label}-bjacobi', 'pcType hypre', 'pcType bjacobi')
+        variant(base, root / f'heat{label}-bjacobi', 'preconditioner hypre', 'preconditioner blockJacobi')
         if label == '101':
-            variant(base, root / 'heat101-gamg1', 'pcType hypre', 'pcType gamg',
-                    'equation.temperature.amgSmoothingSteps 1\n')
+            variant(base, root / 'heat101-gamg1', 'preconditioner hypre', 'preconditioner gamg',
+                    'linearSolver.temperature.amgSmoothingSteps 1\n')
     base = root / 'piso101-hypre'
     subprocess.run([sys.executable, str(Path(__file__).with_name('generate_mpi_flow_case.py')),
                     '--mesh-case', str(root / 'heat101-hypre'), '--output', str(base),
                     '--solver', 'piso'], check=True)
     (base / 'control.bs').write_text('startTime 0\nendTime 0.05\ndeltaT 0.01\n')
     solution = base / 'numerics/solution.bs'
-    solution.write_text(solution.read_text().replace('nCorrectors 2', 'nCorrectors 8')
-                        + 'couplingTolerance 1e-5\nmaxCorrectors 50\n')
+    solution.write_text(solution.read_text().replace('coupling.nCorrectors 2', 'coupling.nCorrectors 8')
+                        + 'convergence.coupling 1e-5\ncoupling.maxCorrectors 50\n')
     output = base / 'output.bs'
     output.write_text(output.read_text().replace('writeInterval 1', 'writeInterval 5'))
     variant(base, root / 'piso101-gamg1',
-            'equation.pressureCorrection.pcType hypre',
-            'equation.pressureCorrection.pcType gamg',
-            'equation.pressureCorrection.amgSmoothingSteps 1\n')
+            'linearSolver.pressureCorrection.preconditioner hypre',
+            'linearSolver.pressureCorrection.preconditioner gamg',
+            'linearSolver.pressureCorrection.amgSmoothingSteps 1\n')
     # Preserve the exact dictionary order of the measured exploratory case.
     candidate = root / 'piso101-gamg1/numerics/solution.bs'
-    coupling = 'couplingTolerance 1e-5\nmaxCorrectors 50\n'
+    coupling = 'convergence.coupling 1e-5\ncoupling.maxCorrectors 50\n'
     candidate.write_text(candidate.read_text().replace(coupling, '') + coupling)
     if args.include_naca:
         source = Path(__file__).resolve().parents[1] / 'cases/naca0012'
@@ -67,11 +67,11 @@ def main():
         for name in ('mesh', 'fields/initial', 'physics', 'numerics'):
             shutil.copytree(source / name, base / name)
         (base / 'control.bs').write_text('startTime 0\nendTime 0.05\ndeltaT 0.01\n')
-        (base / 'output.bs').write_text('directory results\ntimeName final\nwriteInterval 5\n')
+        (base / 'output.bs').write_text('directory results\nrun final\nwriteInterval 5\n')
         variant(base, root / 'naca-gamg1',
-                'equation.pressureCorrection.pcType hypre',
-                'equation.pressureCorrection.pcType gamg',
-                'equation.pressureCorrection.amgSmoothingSteps 1\n')
+                'preconditioner hypre',
+                'preconditioner gamg',
+                'linearSolver.pressureCorrection.amgSmoothingSteps 1\n')
     print(f'Created {9 if args.include_naca else 7} cases in {root}')
 
 

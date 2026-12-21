@@ -1,18 +1,26 @@
-maxIterations 1200
-velocityRelaxation 0.3
-pressureRelaxation 0.25
-# 固定的吞吐判据：用于比较线性后端，不作为 Ghia 精度或严格网格无关性结论。
-continuityTolerance 1e-8
-velocityTolerance 3e-3
-# momentum
-equation.momentum.kspType bcgs
-equation.momentum.pcType bjacobi
-equation.momentum.absoluteTolerance 1e-10
-equation.momentum.relativeTolerance 3e-3
-equation.momentum.maxIterations 1000
-# pressureCorrection
-equation.pressureCorrection.kspType cg
-equation.pressureCorrection.pcType icc
-equation.pressureCorrection.absoluteTolerance 1e-10
-equation.pressureCorrection.relativeTolerance 3e-3
-equation.pressureCorrection.maxIterations 1000
+coupling {
+    maxIterations 1200
+    velocityRelaxation 0.3
+    pressureRelaxation 0.25
+}
+
+convergence {
+    continuity 1e-8
+    velocity 3e-3
+}
+
+linearSolver momentum {
+    method bicgstab
+    preconditioner blockJacobi
+    absoluteTol 1e-10
+    relativeTol 3e-3
+    maxIterations 1000
+}
+
+linearSolver pressureCorrection {
+    method cg
+    preconditioner icc
+    absoluteTol 1e-10
+    relativeTol 3e-3
+    maxIterations 1000
+}

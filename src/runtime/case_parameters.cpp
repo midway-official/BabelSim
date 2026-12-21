@@ -5,6 +5,11 @@
 
 namespace babelsim {
 
+void Case::Read::resolvedDefault(const std::string& name,const std::string& value) const {
+    auto& state=*owner_.m_implementation;
+    state.requireInitialization();
+    if (state.show_config) state.report.resolved[name]=value;
+}
 void Case::prepareSolver(const ModuleDescription& description) {
     auto& state = *m_implementation;
     state.requireInitialization();
@@ -25,6 +30,7 @@ ModuleParameters Case::Read::parameters(const ModuleDescription& description) co
         detail::module_description::validateModuleCompatibility(owner_, description);
     }
     state.modules.emplace(description.name, description);
+    if (state.show_config) state.report.modules[description.name] = {description, result};
     return result;
 }
 

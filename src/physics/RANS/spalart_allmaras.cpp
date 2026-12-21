@@ -58,7 +58,7 @@ public:
         muEff.useCalculatedBoundary();
         boundTransportField();
         updateViscosity();
-        problem.output(mut);
+        problem.output.select(mut);
     }
 
     const char* modelName() const override { return "Spalart-Allmaras"; }

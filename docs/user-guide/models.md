@@ -6,13 +6,13 @@
 
 | `case.bs` 的 solver | 必需输入场 | 主要用途 | 时间配置 |
 | --- | --- | --- | --- |
-| `heat` | `T` | 常物性导热、体积热源 | `steady` / `euler` / `bdf2` |
-| `transport` | `C`、给定 `U` | 指定速度的标量对流扩散 | `steady` / `euler` / `bdf2` |
+| `heat` | `T` | 常物性导热、体积热源 | `euler` / `bdf2` |
+| `transport` | `C`、给定 `U` | 指定速度的标量对流扩散 | `euler` / `bdf2` |
 | `simple` | `U`、`p` | 不可压缩稳态流动 | `steady` |
 | `transientSimple` | `U`、`p` | 每个时间步内迭代 SIMPLE | `euler` / `bdf2` |
 | `piso` | `U`、`p` | 瞬态压力速度校正 | `euler` / `bdf2` |
 
-`heat` 和 `transport` 的驱动循环仍按 control 时间推进；使用 `steady` 时应提供非空时间区间，时间项不参与装配。若 `endTime == startTime`，它们不会执行一次方程求解。稳态 `simple` 在自己的迭代循环收敛后写出起始时刻的结果。
+`heat` 和 `transport` 只接受瞬态时间方法。若 `endTime == startTime`，它们不会执行一次方程求解。稳态 `simple` 在自己的迭代循环收敛后写出起始时刻的结果。
 
 ## 热传导
 

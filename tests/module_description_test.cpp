@@ -75,7 +75,7 @@ int main() {
         rejected([&] { (void)problem.fields.scalarField("T"); }, "not been declared");
         require(!problem.read.methods().named.at("equation.temperature").used,
             "description check consumed a numerical profile");
-        require(!problem.read.solution().inspect("equation.temperature.kspType").consumed,
+        require(!problem.read.solution().inspect("linearSolver.temperature.method").consumed,
             "description check consumed a linear control");
         declareHeat(problem);
         problem.finalizeInitialization();
@@ -100,7 +100,7 @@ int main() {
         auto& T = problem.load.scalarField("T");
         auto clock = time::makeStepper(problem);
         rejected([&] { clock.advance(); }, "call finalizeInitialization()");
-        rejected([&] { problem.write(); }, "call finalizeInitialization()");
+        rejected([&] { problem.output.writeNow(); }, "call finalizeInitialization()");
         auto equation = equ::createEquation(problem, builtin::heat().equation("temperature"), T);
         const double initialTime = problem.time();
         problem.finalizeInitialization();
@@ -203,7 +203,7 @@ int main() {
         const auto sa = readModuleParameters(problem, builtin::spalartAllmaras());
         const double expected = 0.1355 / (0.41 * 0.41) + (1.0 + 0.622) / (2.0 / 3.0);
         require(near(sa.physics.number("saCw1"), expected), "SA dependent default changed");
-        require(near(sa.solution.number("turbulenceRelaxation"), 0.7), "model fraction default changed");
+        require(near(sa.solution.number("turbulence.relaxation"), 0.7), "model fraction default changed");
         rejected([&] { validateModuleConfiguration(problem, builtin::spalartAllmaras()); }, "incompatible with solver");
     }
     write(heat / "physics/model.bs", original + "saCb1 0.2\nsaKappa 0.5\n");

@@ -95,6 +95,39 @@ void ddt(Equation<T>& equation, const ScalarField& c, const time::History<T>& h)
     historyTime(equation, c, h);
 }
 
+template<class T>
+void conservativeDdt(Equation<T>& equation,const ScalarField& rho,const time::History<double>& density,
+                     const time::History<T>& history) {
+    const auto method = numericalMethods().time;
+    if (method == TimeMethod::Steady) return;
+    auto& state = equationState(equation);
+    const auto& mesh = state.unknown->mesh();
+    requireCellField(rho,mesh);
+    requireCellField(density.previous(),mesh);
+    requireCellField(history.previous(),mesh);
+    history.requireBinding(*state.unknown);
+    density.requireBinding(rho);
+    time::requireMatching(density,history);
+    const auto w = time::weights(method,history);
+    for (Index i:impl::meshData(mesh).owned_cells) {
+        const auto volume=mesh.cellVolume(i);
+        const auto current=impl::fieldData(rho)[i];
+        const auto old=impl::fieldData(density.previous())[i];
+        requireFinite(current);
+        requireFinite(old);
+        T rhs=(w.previous*old)*impl::fieldData(history.previous())[i];
+        if (w.older!=0) {
+            const auto older=impl::fieldData(density.older())[i];
+            requireFinite(older);
+            rhs+=(w.older*older)*impl::fieldData(history.older())[i];
+        }
+        state.coefficients.diagonal[i]+=volume*w.current*current;
+        state.coefficients.source[i]+=volume*rhs;
+    }
+}
+template void conservativeDdt(Equation<double>&,const ScalarField&,const time::History<double>&,const time::History<double>&);
+template void conservativeDdt(Equation<Vec3>&,const ScalarField&,const time::History<double>&,const time::History<Vec3>&);
+
 template void div(Equation<double>&, const ScalarField&, double, const std::string&,
                   const OperatorOptions&);
 template void reaction(Equation<double>&, double);

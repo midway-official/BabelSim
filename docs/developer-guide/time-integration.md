@@ -9,24 +9,24 @@
 ```cpp
 #include "babelsim/time_discretization.h"
 
-time::HistoryGroup histories;
-auto& oldT = histories.addHistory(T);
-auto& oldC = histories.addHistory(C);
-auto clock = time::makeStepper(problem);
+auto clock = problem.timeStepper();
+auto& oldT = clock.history(T);
+auto& oldC = clock.history(C);
 problem.finalizeInitialization();
 while (!clock.finished()) {
     clock.advance();
-    histories.save(clock);
-    // 同一时间步的所有非线性/耦合迭代使用这些历史，不再 save。
+    // advance 同时保存所有关联历史。
+    // 同一时间步的所有非线性/耦合迭代使用这些历史。
     equation.reset();
-    equ::ddt(equation, capacity, oldT);
+    equation.ddt(capacity, oldT);
     // 装配、求解及接受判断……
+    problem.output.writeIfDue(clock);
 }
 ```
 
-`HistoryGroup::addHistory(field)` 创建并持有历史，返回稳定引用；容器增长不使该引用失效。字段仍由 Case 持有，Case 必须比历史组存活更久。初值修正、投影和模型初始化完成后再调用 addHistory，明确捕获最终初始状态。专家算法也可用 `add(field, existingHistory)` 关联自行持有的历史，但须自行保证它的生存期。一个字段和历史只能登记一次，所有字段属于同一网格；开始推进后关闭登记。
+`problem.timeStepper()` 是普通求解器的统一入口。`clock.history(field)` 创建 Case 管理的关联历史并返回稳定引用。应在初值修正、投影和模型初始化完成后登记历史，以捕获最终初始状态。一个字段只能登记一次，所有字段必须属于同一网格。开始推进后关闭登记。需要自行管理历史生存期的低层算法仍可使用 `HistoryGroup`。
 
-`save(clock)` 检查时钟、网格、连续的步号，以及 `levels/dt/previousDt`。重复保存、跳过物理步、手工推进其中一个历史均会失败。没有 TimeStepper 的高级算法可以使用 `save(dt)`，但绑定时钟后不允许混用两种路径。错误的步长/不同步在保存任何成员之前被拒绝。
+`advance()` 检查历史组同步状态并保存关联历史。重复手工推进某个历史、跳过物理步或混用不同步长路径都会失败。错误状态会在推进前拒绝。
 
 默认路径只执行原有历史复制和小规模元数据检查。`trackForRollback()` / `watch()` 登记的回滚状态在此路径不复制；只有显式创建事务或检查点才生成快照。
 
@@ -63,31 +63,30 @@ PISO 的时间通量修正保留在物理层，仅通过 `time::requireMatching(
 ```cpp
 #include "babelsim/time_step.h"
 
-time::HistoryGroup histories;
-auto& oldT = histories.addHistory(T);
-histories.trackForRollback(pressure, derivedCoefficient); // 没有时间导数，但拒绝步骤时必须恢复
-histories.watch(modelState);         // 可复制的模型计数器/状态结构
-auto clock = time::makeStepper(problem);
+auto clock = problem.timeStepper();
+auto& oldT = clock.history(T);
+clock.histories().trackForRollback(pressure, derivedCoefficient); // 拒绝步骤时需恢复的无历史场
+clock.histories().watch(modelState);                              // 可复制的模型状态
 problem.finalizeInitialization();
 while (!clock.finished()) {
-    auto step = time::beginStep(clock, histories);
+    auto step = clock.beginStep();
     // beginStep 已推进时钟、保存所有关联历史。
     equation.reset();
-    equ::ddt(equation, capacity, oldT);
-    const auto result = equ::solve(equation);
+    equation.ddt(capacity, oldT);
+    const auto result = equation.solve();
     if (!result.converged()) {
         step.reject();
         // 调用者可以选择更小的 dt 再试；或返回失败。
         return SolverResult{result.status};
     }
     step.accept();
-    write(problem, clock); // 外部输出在接受之后发生
+    problem.output.writeIfDue(clock);
 }
 ```
 
 `Step` 只能移动，不能复制。析构时未接受的步骤自动拒绝。拒绝恢复时钟 `value/step/dt`、完整字段值/边界模式/计算边界迹/边界通量上下文、两层历史与其元数据，以及登记的模型状态。`Field::restoreSnapshot()` 专门提供完整状态恢复，普通赋值仍保持原有仅更新值的语义。
 
-`beginStep(clock, histories, requestedDt)` 支持调用者指定步长，末步截断到 endTime。接受显式短步后，下一次默认步继续从当前时间推进 configured deltaT；拒绝则恢复原推进模式。它提供重试基础设施，尚不包含误差估计、步长控制器或 BDF2 步长比稳定性策略。
+`clock.beginStep(requestedDt)` 支持调用者指定步长，并将末步截断到 `endTime`。接受显式短步后，下一次默认步继续从当前时间推进配置的 `deltaT`；拒绝则恢复原推进模式。它提供重试基础设施，不包含误差估计或自动步长控制器。
 
 所有需回滚的场都必须通过 `addHistory/add/trackForRollback` 登记，模型自己的可复制状态通过 `watch` 登记。Field/History 不能传入 `watch`，避免值赋值误代替完整恢复。自定义状态赋值应可靠且不抛异常；不透明外部资源、日志、文件输出和已执行的外部副作用不属于内存回滚。启动时声明阶段关闭不撤销，必须在开始时间步前完成参数读取和场声明。
 
@@ -95,7 +94,7 @@ while (!clock.finished()) {
 
 ## 容量项的适用范围
 
-现有接口离散 `c*d(x)/dt`，容量场取本次装配值。它不等于 `d(c*x)/dt`。公共权重、历史组和事务没有增加保守乘积时间项；时变密度/容量问题需要另外保存系数历史并验证守恒，不能只将常数系数替换为字段。
+`equation.ddt(capacity, history)` 离散非保守的 `capacity*d(x)/dt`，容量场取本次装配值。`equation.conservativeDdt(rho, rhoHistory, fieldHistory)` 使用对应时间层的密度和场值，离散保守的 `d(rho*x)/dt`。使用时变密度时应登记密度历史，并通过守恒基准验证具体物理模型。
 
 ## 验证入口
 

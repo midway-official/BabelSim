@@ -43,11 +43,11 @@ struct MeshAccess {
     static Index faceOwnerRank(const Mesh& mesh, Index face) {
         return mesh.faceOwnerRank(face);
     }
-    static void setPartition(Mesh& mesh, Index global_cells, Index layers,
+    static void setPartition(Mesh& mesh, Index global_cells, Index global_faces, Index layers,
                              std::vector<Index> cell_ids, std::vector<Index> cell_owners,
                              std::vector<Index> cell_depths, std::vector<Index> face_ids,
                              std::vector<Index> face_owners, Index local_rank) {
-        mesh.setPartition(global_cells, layers, std::move(cell_ids), std::move(cell_owners),
+        mesh.setPartition(global_cells, global_faces, layers, std::move(cell_ids), std::move(cell_owners),
                           std::move(cell_depths), std::move(face_ids), std::move(face_owners),
                           local_rank);
     }

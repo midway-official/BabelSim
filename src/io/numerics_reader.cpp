@@ -112,9 +112,17 @@ NumericalSelector parseSelector(const std::filesystem::path& path, const ConfigL
 
 Methods readMethodsFile(const std::filesystem::path& path) {
     Methods result;
-    bool has_time = false;
+    bool has_time = false, has_strict = false;
     for (const ConfigLine& line : readConfigLines(path)) {
         const std::string& key = line.tokens.front();
+        if (key == "strict") {
+            oneValue(path, line);
+            if (has_strict || (line.tokens[1] != "true" && line.tokens[1] != "false"))
+                invalid(path, line, "strict expects one true/false value");
+            result.strict = line.tokens[1] == "true";
+            has_strict = true;
+            continue;
+        }
         if (key == "time") {
             oneValue(path, line);
             if (has_time)
@@ -129,6 +137,7 @@ Methods readMethodsFile(const std::filesystem::path& path) {
             const auto [scope, option] = parseSelector(path, line, key);
             auto& entry = result.named[scope];
             entry.source = path.string() + ":" + std::to_string(line.number);
+            entry.lines[option] = line.number;
             auto set = [&](auto& target, auto value) {
                 if (target)
                     invalid(path, line, "duplicate numerical option " + key);
@@ -153,8 +162,7 @@ Methods readMethodsFile(const std::filesystem::path& path) {
         }
         invalid(path, line, "only time, equation.* and operation.* are valid methods entries");
     }
-    if (!has_time)
-        throw std::runtime_error("methods dictionary is incomplete: missing time");
+
     return result;
 }
 

@@ -12,9 +12,9 @@
 
 ```bash
 python3 docs/examples/create_case.py --template transport --output work/transport
-build/babelsim-solve -case work/transport -time serial
-mpirun -np 2 build/babelsim-solve -case work/transport -time mpi2
-build/babelsim-post -case work/transport -time serial/all -format vtk
+build/babelsim-solve -case work/transport -run serial
+mpirun -np 2 build/babelsim-solve -case work/transport -run mpi2
+build/babelsim-post -case work/transport -run serial -time all -format vtk
 python3 tools/compare_parallel_results.py \
   work/transport/results/serial/0.05 work/transport/results/mpi2/0.05 \
   --atol 1e-8 --rtol 1e-8
@@ -34,9 +34,9 @@ python3 tools/compare_parallel_results.py \
 
 ```bash
 python3 docs/examples/create_case.py --template simple --output work/channel
-build/babelsim-solve -case work/channel -time serial
-mpirun -np 4 build/babelsim-solve -case work/channel -time mpi4
-build/babelsim-post -case work/channel -time serial -format vtk tecplot
+build/babelsim-solve -case work/channel -run serial
+mpirun -np 4 build/babelsim-solve -case work/channel -run mpi4
+build/babelsim-post -case work/channel -run serial -time latest -format vtk tecplot
 python3 tools/compare_parallel_results.py \
   work/channel/results/serial work/channel/results/mpi4 \
   --atol 1e-7 --rtol 1e-7
@@ -52,9 +52,9 @@ python3 tools/compare_parallel_results.py \
 
 ```bash
 python3 docs/examples/create_case.py --template piso --output work/piso
-build/babelsim-solve -case work/piso -time serial
-mpirun -np 4 build/babelsim-solve -case work/piso -time mpi4
-build/babelsim-post -case work/piso -time serial/all -format vtk
+build/babelsim-solve -case work/piso -run serial
+mpirun -np 4 build/babelsim-solve -case work/piso -run mpi4
+build/babelsim-post -case work/piso -run serial -time all -format vtk
 ```
 
 几何与层流物性同通道示例，methods 使用 Euler、dt=0.01，5 步到 0.05。关键 solution 设置为：
@@ -67,18 +67,18 @@ velocityRelaxation 1
 continuityTolerance 1e-8
 ```
 
-这里外层 maxIterations 与各 `equation.*.maxIterations` 的线性上限不同。示例未设置严格的 couplingTolerance，默认极大阈值允许观察入门运行；检查 `rCoupling`、`CoMax` 和质量指标后，再为研究问题明确配置耦合阈值并做时间步研究。
+这里的 `coupling.maxIterations` 限制每个时间步的压力校正循环，线性迭代上限位于各 `linearSolver` 方程块中。示例未设置严格的耦合收敛阈值，因此可以观察入门运行。检查 `rCoupling`、`CoMax` 和质量指标后，再为研究问题明确配置耦合阈值并做时间步研究。
 
-如果把 `couplingTolerance` 收紧，最大校正次数仍可能不足，此时失败应作为数值诊断依据。增加 maxCorrectors 或减小 dt 后需重新对比结果，不能只屏蔽退出码。
+如果把 `convergence.coupling` 收紧，最大校正次数仍可能不足，此时失败应作为数值诊断依据。增加 `coupling.maxCorrectors` 或减小时间步后需重新对比结果，不能只屏蔽退出码。
 
 ## 示例 D：程序调用与二次开发
 
 ```bash
 make -f docs/examples/Makefile -j4
 python3 docs/examples/create_case.py --template custom-heat --output work/customHeat
-build/examples/custom-heat -case work/customHeat -time external
+build/examples/custom-heat -case work/customHeat -run external
 python3 docs/examples/create_case.py --template coupled --output work/coupled
-build/examples/coupled-scalar -case work/coupled -time serial
+build/examples/coupled-scalar -case work/coupled -run serial
 ```
 
 热示例说明注册函数如何由 case 调用；耦合示例说明两个方程、显式物理历史、内层耦合与派生 total 场。完整源码逐段解释、外部工程链接和内置模块接入见[新增与调用求解器](../developer-guide/extending-solvers.md)。

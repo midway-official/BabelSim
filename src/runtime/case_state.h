@@ -1,7 +1,9 @@
 #pragma once
 
 #include "babelsim/case.h"
+#include "io/restart.h"
 #include "io/case_output.h"
+#include "io/case_report.h"
 #include "runtime/runtime.h"
 
 #include <map>
@@ -9,13 +11,19 @@
 
 namespace babelsim {
 
+// Control transfer at the end of real solver initialization. This also
+// covers registered external solvers without a second validation program.
+struct InitializationChecked {};
 struct Case::Implementation {
+    bool checking = false;
+    bool show_config = false;
+    io::CaseReport report;
     enum class FieldSource { File, Program };
     // A record owns one stable field and the metadata of that declaration.
     struct FieldRecord {
         std::string name;
-        std::variant<std::unique_ptr<ScalarField>, std::unique_ptr<VectorField>,
-                     std::unique_ptr<TensorField>>
+        std::variant<std::shared_ptr<ScalarField>, std::shared_ptr<VectorField>,
+                     std::shared_ptr<TensorField>>
             value;
         FieldSource source;
         bool output;
@@ -58,7 +66,13 @@ struct Case::Implementation {
     Field<T>& existing(const std::string&, FieldLocation);
     void validateEquationBindings(const ModuleDescription&, const std::string&, const void*) const;
     void validateModules();
+    void validateOutputFields();
     io::OutputFields selectedFields();
+    io::OutputFields allFields() const;
+    std::map<std::string,double> metrics;
+    int last_monitored_step=-1;
+    std::set<std::string> initialized_monitors;
+    void observe();
     void write(const std::filesystem::path&);
     void writeStep();
 
@@ -71,6 +85,11 @@ struct Case::Implementation {
     std::vector<FieldRecord> fields;
     io::OutputPaths paths;
     // 后构造先析构：执行对象/历史场先于源场，源场先于 Mesh 销毁。
+    io::Restart restart;
+    time::Clock* clock=nullptr;
+    void restoreState();
+    void checkpoint();
+    int last_checkpoint=-1;
     RunTime run_time;
     int last_written_step = -1;
     bool started = false;

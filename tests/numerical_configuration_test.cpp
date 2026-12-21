@@ -53,18 +53,18 @@ int main() {
         "operation.pressureGradient.diffusion orthogonal\n";
     writeFile(root/"numerics/methods.bs", defaults);
     writeFile(root/"numerics/solution.bs",
-        "equation.first.kspType bcgs\n"
-        "equation.first.pcType bjacobi\n"
-        "equation.first.absoluteTolerance 1e-13\n"
-        "equation.first.relativeTolerance 1e-7\n"
-        "equation.first.maxIterations 300\n"
-        "equation.first.preconditionerRebuildInterval 5\n"
-        "equation.first.preconditionerReuseIterationGrowth 1.8\n"
-        "equation.second.kspType cg\n"
-        "equation.second.pcType icc\n"
-        "equation.second.absoluteTolerance 1e-14\n"
-        "equation.second.relativeTolerance 1e-10\n"
-        "equation.second.maxIterations 1000\n");
+        "linearSolver.first.method bicgstab\n"
+        "linearSolver.first.preconditioner blockJacobi\n"
+        "linearSolver.first.absoluteTol 1e-13\n"
+        "linearSolver.first.relativeTol 1e-7\n"
+        "linearSolver.first.maxIterations 300\n"
+        "linearSolver.first.preconditionerRebuildInterval 5\n"
+        "linearSolver.first.preconditionerReuseIterationGrowth 1.8\n"
+        "linearSolver.second.method cg\n"
+        "linearSolver.second.preconditioner icc\n"
+        "linearSolver.second.absoluteTol 1e-14\n"
+        "linearSolver.second.relativeTol 1e-10\n"
+        "linearSolver.second.maxIterations 1000\n");
     {
         Case problem(root);
         auto& x=problem.load.scalarField("T");
@@ -116,8 +116,8 @@ int main() {
         "equation.only.gradient greenGauss\n"
         "equation.only.convection upwind\n"
         "equation.only.diffusion orthogonal\n");
-    writeFile(root/"numerics/solution.bs","equation.only.kspType bcgs\nequation.only.pcType bjacobi\n"
-        "equation.only.absoluteTolerance 1e-14\nequation.only.relativeTolerance 1e-10\nequation.only.maxIterations 100\n");
+    writeFile(root/"numerics/solution.bs","linearSolver.only.method bicgstab\nlinearSolver.only.preconditioner blockJacobi\n"
+        "linearSolver.only.absoluteTol 1e-14\nlinearSolver.only.relativeTol 1e-10\nlinearSolver.only.maxIterations 100\n");
     {
         Case problem(root); auto& x=problem.load.scalarField("T");
         auto a=equ::createEquation(problem,"only",x);
@@ -157,7 +157,10 @@ int main() {
         OperatorOptions gg = linear; gg.gradient=GradientMethod::GreenGauss;
         const auto differentGradient=math::grad(x,gg);
         require(math::normL2(defaultGradient-differentGradient)>1e-5,"gradient test did not exercise distinct methods");
-        rejects([&]{ (void)math::grad(x); }, "math operation accepted an incomplete implicit configuration");
+        const auto implicitGradient=math::grad(x);
+        const auto documentedDefault=math::grad(x,OperatorOptions::defaults());
+        require(math::normL2(implicitGradient-documentedDefault)<1e-12,
+            "math operation did not apply documented default configuration");
         auto a=testEquation(x, "coefficientLinear");
         equ::laplacian(a,k,-1,{},linear);
         const auto firstDiagonal=a.diagonal();

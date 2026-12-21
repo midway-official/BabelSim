@@ -16,7 +16,12 @@ EXPERIMENTS=[
 ]
 
 def replace(s,changes):
- for k,v in changes.items():s=re.sub(r'^'+re.escape(k)+r'\s+.*$',k+' '+v,s,flags=re.M)
+ for k,v in changes.items():
+  parts=k.split('.')
+  scope='equation '+parts[1] if len(parts)==3 else ('coupling' if k=='nCorrectors' else '')
+  prefix=rf'{re.escape(scope)} \{{\n(?:[ \t]+[^\n]*\n)*?[ \t]+' if scope else ''
+  s,count=re.subn(rf'^({prefix}{re.escape(parts[-1])}\s+).+$',rf'\g<1>{v}',s,flags=re.M)
+  if count!=1: raise ValueError(f'expected one setting for {k}')
  return s
 
 def main(experiments=EXPERIMENTS, report_name="stability_study"):
@@ -30,8 +35,8 @@ def main(experiments=EXPERIMENTS, report_name="stability_study"):
   for item,changes in [('methods',method),('solution',solution)]:
    (path/f'numerics/{item}.bs').write_text(replace((CASE/f'numerics/{item}.bs').read_text(),changes))
   (path/'control.bs').write_text(f'startTime 0\nendTime 0.4\ndeltaT {dt}\n')
-  (path/'output.bs').write_text('directory results\ntimeName run\nwriteInterval 5\nwriteFields U p\n')
-  cmd=['mpirun','-np','2','--bind-to','core','--map-by','core',str(REPO/'build/babelsim-solve'),'-case',str(path),'-time','run']
+  (path/'output.bs').write_text('directory results\nrun run\nwriteInterval 5\nwriteFields U p\n')
+  cmd=['mpirun','-np','2','--bind-to','core','--map-by','core',str(REPO/'build/babelsim-solve'),'-case',str(path),'-run','run']
   started=time.monotonic()
   with (path/'solver.log').open('w') as out:p=subprocess.run(cmd,stdout=out,stderr=subprocess.STDOUT,env=env)
   lines=(path/'solver.log').read_text().splitlines();steps=[x for x in lines if x.startswith('PISO ')]

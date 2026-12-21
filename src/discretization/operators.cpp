@@ -226,7 +226,7 @@ void flux(const VectorField& velocity, ScalarField& face_flux, InterpolationMeth
     // Read the input's existing direction context, never the output buffer.
     // On first use, seed directions from owner velocities before reconstructing
     // gradients, which also need a defined inletOutlet branch.
-    if (!detail::FieldAccess::hasBoundaryFlux(velocity)) {
+    if (velocity.needsBoundaryFlux() && !detail::FieldAccess::hasBoundaryFlux(velocity)) {
         ScalarField initialFlux(mesh, FieldLocation::Face, "flux.initialDirection");
         for (Index face = 0; face < mesh.faceCount(); ++face)
             if (mesh.boundaryFace(face))

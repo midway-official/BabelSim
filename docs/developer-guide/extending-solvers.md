@@ -8,7 +8,7 @@
 
 ```bash
 python3 docs/examples/create_case.py --template heat --output work/callHeat
-build/babelsim-solve -case work/callHeat -time firstCall
+build/babelsim-solve -case work/callHeat -run firstCall
 ```
 
 命令行选择 case，case 中 `solver heat` 选择已注册的函数。改变算例中的密度、热容、导热率或源项不需要重编译；新增数学方程或算法步骤需要 C++ 开发。
@@ -22,8 +22,8 @@ build/babelsim-solve -case work/callHeat -time firstCall
 ```bash
 make -f docs/examples/Makefile -j4
 python3 docs/examples/create_case.py --template custom-heat --output work/customHeat
-build/examples/custom-heat -case work/customHeat -time external
-mpirun -np 4 build/examples/custom-heat -case work/customHeat -time mpi4
+build/examples/custom-heat -case work/customHeat -run external
+mpirun -np 4 build/examples/custom-heat -case work/customHeat -run mpi4
 ```
 
 输出分别位于 `results/external`、`results/mpi4`。示例名为 `customHeat`，由生成器写入 case；如果在外部程序中仍选 `solver heat`，因为未链接正式 heat 注册项，会报未知求解器。
@@ -80,7 +80,7 @@ mpic++ solver.o main.o build/libbabelsim.a <PETSc 与可选 METIS 链接参数> 
 
 ```bash
 make -f docs/examples/Makefile sdk-example
-build/examples/sdk-project/custom-heat -case work/customHeat -time sdk
+build/examples/sdk-project/custom-heat -case work/customHeat -run sdk
 ```
 
 生成的工程 Makefile 见[external_project.mk](../examples/external_project.mk)。工程内部有公开头、框架静态库和自己的两个源文件，编译阶段不依赖 src、Eigen 或 MPI/PETSc 头；仍需链接与运行匹配的 MPI/PETSc 库。
@@ -93,7 +93,7 @@ build/examples/sdk-project/custom-heat -case work/customHeat -time sdk
 mkdir -p src/physics/custom_heat
 cp docs/examples/external_heat.cpp src/physics/custom_heat/main.cpp
 make -j4
-build/babelsim-solve -case work/customHeat -time builtIn
+build/babelsim-solve -case work/customHeat -run builtIn
 ```
 
 只在准备新增该模块时执行这组源码修改命令。根 Makefile 自动收集 `src/physics/*/main.cpp`，直接链接注册对象。不要把注册对象仅放进静态库等待按需抽取；也不要在集中启动器中手工维护求解器名称名单。
@@ -101,8 +101,8 @@ build/babelsim-solve -case work/customHeat -time builtIn
 手册还提供 `build/examples/registered-heat`，已将同一注册源与正式求解器对象一起链接，可以先验证注册效果：
 
 ```bash
-build/examples/registered-heat -case work/customHeat -time registered
-build/examples/registered-heat -case work/callHeat -time registered
+build/examples/registered-heat -case work/customHeat -run registered
+build/examples/registered-heat -case work/callHeat -run registered
 ```
 
 这验证一个程序同时分派 customHeat 与正式 heat。示例 Makefile 对按上述路径安装的模块作排除，避免再次加入同一注册；其他目录里的同名注册仍需由开发者消除。
@@ -121,9 +121,9 @@ total = T + C
 
 ```bash
 python3 docs/examples/create_case.py --template coupled --output work/coupled
-build/examples/coupled-scalar -case work/coupled -time serial
-mpirun -np 4 build/examples/coupled-scalar -case work/coupled -time mpi4
-build/babelsim-post -case work/coupled -time serial/all -format vtk
+build/examples/coupled-scalar -case work/coupled -run serial
+mpirun -np 4 build/examples/coupled-scalar -case work/coupled -run mpi4
+build/babelsim-post -case work/coupled -run serial -time all -format vtk
 ```
 
 关键结构是：每个物理步只保存一次旧 T/C；内层重复装配并顺序求解 T、C，用整场变化判断耦合；历史不在内层更新；未收敛返回结构化失败；耦合收敛后更新 total，接受步骤后写出。示例要求 Euler，不能只修改 time bdf2 就宣称得到经过验证的二阶耦合算法。

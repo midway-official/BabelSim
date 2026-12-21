@@ -2,6 +2,7 @@
 #include "io/parallel_writer.h"
 
 #include <iomanip>
+#include <charconv>
 #include <sstream>
 
 namespace babelsim::io {
@@ -34,21 +35,20 @@ static void requireRunName(const std::string& name) {
 }
 
 std::string timeName(double time) {
-    std::ostringstream text;
-    text << std::setprecision(15) << time;
-    return text.str();
+    char text[64];
+    const auto result=std::to_chars(text,text+sizeof(text),time,std::chars_format::general);
+    if (result.ec!=std::errc{}) throw std::runtime_error("cannot format result time");
+    return std::string(text,result.ptr);
 }
 
 OutputPaths outputPaths(const CaseDefinition& definition, const OutputControl& output,
                         const std::string& run_name) {
     requireRelativePath(output.directory);
-    requireRunName(output.time_name);
-    if (!run_name.empty())
-        requireRunName(run_name);
-    const auto base = definition.root / output.directory;
-    // 命名运行隔离时间序列，避免不同进程数/参数的实验互相覆盖。
-    return {run_name.empty() ? base : base / run_name,
-            base / (run_name.empty() ? output.time_name : run_name)};
+    requireRunName(output.run);
+    const auto& run = run_name.empty() ? output.run : run_name;
+    requireRunName(run);
+    const auto directory = definition.root / output.directory / run;
+    return {directory, directory};
 }
 
 void writeResult(const std::filesystem::path& directory, const Mesh& mesh,

@@ -118,7 +118,7 @@ SolverResult runPiso(Case& problem) {
         ? 1 : config.coupling.initialNonOrthogonalCorrections + 1;
 
     phi = math::flux(U, pressureOptions);
-    if (config.coupling.initializePotentialFlow) {
+    if (config.coupling.initializePotentialFlow && !problem.checking() && !problem.restarting()) {
         // Establish a conservative initial face flux before it enters convection
         // and the first physical time history. The potential is not pressure.
         const auto initialImbalance = math::div(phi);
@@ -135,7 +135,7 @@ SolverResult runPiso(Case& problem) {
         U.setBoundaryFlux(phi);
         pPrime.fill(0.0);
         reporter.record({{"initialMass", diagnostics::fluxBalance(phi).relative},
-            {"initialUmax", math::max(math::map(U, [](Vec3 v) { return norm(v); }))},
+            {"initialUmax", math::max(math::mag(U))},
             {"initialPressureSolves", initialPressureSolves}});
     }
     // Model inputs and histories use the final projected initial state.
@@ -146,7 +146,7 @@ SolverResult runPiso(Case& problem) {
         throw std::invalid_argument("segregated turbulence requires one PISO momentum pass");
     if (segregatedTurbulence && turbulence
         && turbulence.relaxation() != 1.0)
-        throw std::invalid_argument("single-pass transient turbulence requires turbulenceRelaxation 1");
+        throw std::invalid_argument("single-pass transient turbulence requires turbulence.relaxation 1");
     // With one momentum pass, converge the model's relaxed transport equations
     // at the SAME time level. Otherwise relaxation changes physical time rates.
     // Group model Picard solves before rebuilding the flow equations. History
@@ -154,21 +154,24 @@ SolverResult runPiso(Case& problem) {
     // default remains one model correction per flow pass.
     const int turbulenceCorrections = config.turbulence.correctors ? *config.turbulence.correctors
         : (turbulence && config.coupling.maxIterations == 1 && !segregatedTurbulence ? config.turbulence.maxIterations : 1);
+    if (problem.checking()) {
+        problem.read.resolvedDefault("solution.turbulence.correctors",std::to_string(turbulenceCorrections));
+        problem.read.resolvedDefault("solution.coupling.intermediatePressureRelativeTolerance","off");
+    }
     if (segregatedTurbulence && turbulenceCorrections != 1)
         throw std::invalid_argument("segregated turbulence requires one transport correction");
     const auto V = geometry::cellVolumes(problem.mesh());
-    const int writeInterval = readWriteInterval(problem);
-    time::HistoryGroup histories;
-    auto& U_old = histories.addHistory(U);
-    auto& phi_old = histories.addHistory(phi);
-    histories.trackForRollback(p);
-    turbulence.registerTimeState(histories);
-    auto time = time::makeStepper(problem);
+    auto time = problem.timeStepper();
+    auto& U_old = time.history(U);
+    auto& phi_old = time.history(phi);
+    time.histories().trackForRollback(p);
+    turbulence.registerTimeState(time.histories());
+    problem.output.metric("U",0);
+    problem.output.metric("p",0);
     problem.finalizeInitialization();
 
     while (time.value() < time.end()) {
         time.advance();
-        histories.save(time);
         turbulence.beginStep();
         const auto temporalFlux = config.fluid.density * temporalFluxCorrection(
             U_old, phi_old, methods.time, pressureOptions);
@@ -274,7 +277,7 @@ SolverResult runPiso(Case& problem) {
                     && couplingResidual <= config.coupling.tolerance;
                 if (corrector == 0 || correctionDone || correctionsUsed == config.coupling.maxCorrectors)
                     reporter.record({{"corrector", corrector + 1},
-                        {"Umax", math::max(math::map(U, [](Vec3 v) { return norm(v); }))},
+                        {"Umax", math::max(math::mag(U))},
                         {"coupling", couplingResidual}});
                 if (correctionDone) break;
             }
@@ -312,6 +315,8 @@ SolverResult runPiso(Case& problem) {
             converged = stepAccepted && (config.coupling.maxIterations == 1
                 ? (segregatedTurbulence || turbulenceConverged) : outerSettled);
 
+            problem.output.metric("U",velocitySolve.relative_residual);
+            problem.output.metric("p",pressureLinearResidual);
             reporter.iteration(iter + 1, config.coupling.maxIterations, converged, {
                 {"time", time.value()}, {"correctors", correctionsUsed},
                 {"CoMax", courant.maximum}, {"CoMean", courant.mean},
@@ -325,7 +330,7 @@ SolverResult runPiso(Case& problem) {
             if (converged) break;
         }
         if (!converged) return SolverResult::notConverged();
-        if (time.step() % writeInterval == 0 || time.finished()) write(problem, time);
+        problem.output.writeIfDue(time);
     }
     return SolverResult::completed();
 }

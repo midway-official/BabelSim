@@ -12,29 +12,28 @@ SolverResult runHeat(Case& problem) {
     const auto& spec = builtin::heat();
     const auto config = problem.read.config(spec);
     const auto method = problem.read.methods().time;
-    const int writeInterval = readWriteInterval(problem);
 
     auto& T = problem.load.scalarField("T");
-    auto temperatureEquation = equ::createEquation(problem, spec.equation("temperature"), T);
-    time::HistoryGroup histories;
-    auto& T_old = histories.addHistory(T);
-    auto time = time::makeStepper(problem);
+    auto temperature = problem.equation("temperature", T);
+    auto time = problem.timeStepper();
+    auto& T_old = time.history(T);
+    problem.output.metric("T",0);
     problem.finalizeInitialization();
 
-    while (time.value() < time.end()) {
+    while (!time.finished()) {
         time.advance();
-        histories.save(time);
         if (method == TimeMethod::BDF2 && T_old.levels() >= 2)
             time::predict(T, T_old, method);
-        temperatureEquation.reset();
-        equ::ddt(temperatureEquation, config.density * config.heatCapacity, T_old);
-        equ::laplacian(temperatureEquation, config.conductivity, -1, "diffusion");
-        equ::source(temperatureEquation, config.source);
-        const auto result = equ::solve(temperatureEquation);
+        temperature.reset();
+        temperature.ddt(config.density * config.heatCapacity, T_old);
+        temperature.diffusion(config.conductivity);
+        temperature.source(config.source);
+        const auto result = temperature.solve();
 
+        problem.output.metric("T",result.relative_residual);
         reporter.record({{"time", time.value()}, {"residual", result.relative_residual}});
         if (!result.converged()) return SolverResult{result.status};
-        if (time.step() % writeInterval == 0 || time.finished()) write(problem, time);
+        problem.output.writeIfDue(time);
     }
     return SolverResult::completed();
 }

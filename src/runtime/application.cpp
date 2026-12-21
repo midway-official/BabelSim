@@ -1,4 +1,4 @@
-#include "babelsim/case.h"
+#include "case_state.h"
 #include "parallel/parallel.h"
 #include "babelsim/application.h"
 #include "internal/backend_session.h"
@@ -126,7 +126,7 @@ int babelsim::runApplication(int argc, char* argv[], ApplicationErrorHandler onE
             status = 0;
         } else {
             const auto case_start = std::chrono::steady_clock::now();
-            Case problem(arguments.case_directory, arguments.time_name);
+            Case problem(arguments.case_directory, arguments.run_name);
             const double case_setup_seconds =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - case_start)
                     .count();
@@ -138,7 +138,17 @@ int babelsim::runApplication(int argc, char* argv[], ApplicationErrorHandler onE
             if (selected->m_description)
                 problem.prepareSolver(*selected->m_description);
             const auto solver_start = std::chrono::steady_clock::now();
-            const SolverResult result = selected->m_run(problem);
+            problem.m_implementation->checking = arguments.check;
+            problem.m_implementation->show_config = arguments.show_config;
+            SolverResult result;
+            try {
+                result = selected->m_run(problem);
+                if (arguments.check)
+                    throw std::logic_error("solver did not call finalizeInitialization()");
+            } catch (const InitializationChecked&) {
+                if (!arguments.check) throw;
+                result = SolverResult::completed();
+            }
             const double solver_seconds =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - solver_start)
                     .count();

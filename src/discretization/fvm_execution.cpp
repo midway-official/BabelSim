@@ -80,7 +80,7 @@ void subtract(const ScalarField& increment, ScalarField& target, FaceRegion regi
 
 void evaluate(ScalarGradient operation, VectorField& result) {
     auto& state = detail::execution();
-    operation.options.requireComplete("scalar gradient");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "gradient input");
     requireField(result, state.mesh(), FieldLocation::Cell, "gradient result");
     state.backend().synchronize(operation.field);
@@ -107,7 +107,7 @@ void evaluate(ScalarGradient operation, VectorField& result) {
 
 void evaluate(VectorGradient operation, TensorField& result) {
     auto& state = detail::execution();
-    operation.options.requireComplete("vector gradient");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "gradient input");
     requireField(result, state.mesh(), FieldLocation::Cell, "gradient result");
     state.backend().synchronize(operation.field);
@@ -143,7 +143,7 @@ void evaluate(VectorGradient operation, TensorField& result) {
 
 void evaluate(FaceFlux operation, ScalarField& result) {
     auto& state = detail::execution();
-    operation.options.requireComplete("face flux");
+    operation.options = operation.options.resolved();
     requireField(result, state.mesh(), FieldLocation::Face, "flux result");
     state.backend().synchronize(operation.velocity);
     babelsim::flux(operation.velocity, result, operation.options.interpolation.value(),
@@ -165,7 +165,7 @@ void evaluate(FaceDivergence operation, ScalarField& result) {
 
 void evaluate(VectorDivergence operation, ScalarField& result) {
     auto& state = detail::execution();
-    operation.options.requireComplete("vector divergence");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "divergence input");
     requireField(result, state.mesh(), FieldLocation::Cell, "divergence result");
     state.backend().synchronize(operation.field);
@@ -177,7 +177,7 @@ void evaluate(VectorDivergence operation, ScalarField& result) {
 
 void evaluate(TensorDivergence operation, VectorField& result) {
     auto& state = detail::execution();
-    operation.options.requireComplete("tensor divergence");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "tensor divergence input");
     requireField(result, state.mesh(), FieldLocation::Cell, "tensor divergence result");
     state.backend().synchronize(operation.field);
@@ -190,7 +190,7 @@ void evaluate(TensorDivergence operation, VectorField& result) {
 void evaluate(ScalarConvection operation, ScalarField& result) {
     requireDistinct(&operation.field, &result);
     auto& state = detail::execution();
-    operation.options.requireComplete("scalar convection");
+    operation.options = operation.options.resolved();
     requireField(operation.flux, state.mesh(), FieldLocation::Face, "convection flux");
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "convection field");
     requireField(result, state.mesh(), FieldLocation::Cell, "convection result");
@@ -207,7 +207,7 @@ void evaluate(ScalarConvection operation, ScalarField& result) {
 void evaluate(VectorConvection operation, VectorField& result) {
     requireDistinct(&operation.field, &result);
     auto& state = detail::execution();
-    operation.options.requireComplete("vector convection");
+    operation.options = operation.options.resolved();
     requireField(operation.flux, state.mesh(), FieldLocation::Face, "convection flux");
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "convection field");
     requireField(result, state.mesh(), FieldLocation::Cell, "convection result");
@@ -223,7 +223,7 @@ void evaluate(VectorConvection operation, VectorField& result) {
 
 void evaluate(ScalarInterpolation operation, ScalarField& result) {
     auto& state = detail::execution();
-    operation.options.requireComplete("scalar interpolation");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "interpolation input");
     requireField(result, state.mesh(), FieldLocation::Face, "interpolation result");
     state.backend().synchronize(operation.field);
@@ -234,7 +234,7 @@ void evaluate(ScalarInterpolation operation, ScalarField& result) {
 
 void evaluate(VectorInterpolation operation, VectorField& result) {
     auto& state = detail::execution();
-    operation.options.requireComplete("vector interpolation");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "interpolation input");
     requireField(result, state.mesh(), FieldLocation::Face, "interpolation result");
     state.backend().synchronize(operation.field);
@@ -269,7 +269,7 @@ void evaluate(ScalarLaplacian operation, ScalarField& result) {
     requireDistinct(&operation.field, &result);
     requireDistinct(operation.coefficient_field, &result);
     auto& state = detail::execution();
-    operation.options.requireComplete("scalar laplacian");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "laplacian input");
     requireField(result, state.mesh(), FieldLocation::Cell, "laplacian result");
     state.backend().synchronize(operation.field);
@@ -320,7 +320,7 @@ void subtract(const ScalarField& coefficient, ScalarGradient operation, VectorFi
 void evaluate(ScalarDiffusionFlux operation, ScalarField& target) {
     requireDistinct(&operation.coefficient, &target);
     auto& state = detail::execution();
-    operation.options.requireComplete("scalar diffusion flux");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "diffusion-flux field");
     requireField(target, state.mesh(), FieldLocation::Face, "diffusion-flux target");
     if (&operation.coefficient.mesh() != &state.mesh() ||
@@ -374,7 +374,7 @@ void subtract(ScalarDiffusionFlux operation, ScalarField& target, FaceRegion reg
 
 void evaluate(NormalGradient operation, ScalarField& result) {
     auto& state = detail::execution();
-    operation.options.requireComplete("normal gradient");
+    operation.options = operation.options.resolved();
     requireField(operation.field, state.mesh(), FieldLocation::Cell, "normal-gradient input");
     requireField(result, state.mesh(), FieldLocation::Face, "normal-gradient result");
     state.backend().synchronize(operation.field);

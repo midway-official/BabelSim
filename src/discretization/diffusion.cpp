@@ -32,12 +32,12 @@ ScalarField frozenDiffusionFlux(const ScalarField& coefficient, const ScalarFiel
 // sign and frozen snapshot. Vector equations only need their coefficients.
 template <class T, class Coefficient>
 void assembleDiffusion(Equation<T>& equation, const Coefficient& coefficient, double factor,
-                       const OperatorOptions& options) {
+                       const OperatorOptions& options, std::optional<ScalarField> tangential={},
+                       std::optional<VectorField> gradient={}) {
     auto& state = equationState(equation);
     const auto& field = *state.unknown;
     DiscreteEquation<T> contribution(field.mesh());
     if constexpr (std::is_same_v<T, double>) {
-        std::optional<VectorField> gradient;
         if (*options.diffusion != DiffusionMethod::Orthogonal) {
             if constexpr (std::is_same_v<Coefficient, ScalarField>) {
                 // Flux recovery also reads ghost faces.
@@ -46,12 +46,22 @@ void assembleDiffusion(Equation<T>& equation, const Coefficient& coefficient, do
                         throw std::invalid_argument(
                             "face diffusivity must be non-negative and finite");
             }
-            gradient.emplace(field.mesh(), FieldLocation::Cell, "equ.frozenGradient");
-            impl::operators::gradientForExchange(field, *gradient, *options.gradient);
-            backend().synchronizeUpdated(*gradient);
+            if (!gradient) {
+                gradient.emplace(field.mesh(), FieldLocation::Cell, "equ.frozenGradient");
+                impl::operators::gradientForExchange(field, *gradient, *options.gradient);
+                backend().synchronizeUpdated(*gradient);
+            }
             addDiffusion(contribution, coefficient, field, *gradient, *options.diffusion);
         } else {
             addDiffusion(contribution, coefficient, field, *options.gradient, *options.diffusion);
+        }
+        if (tangential) {
+            const auto& mesh=field.mesh();
+            const auto* flux=impl::fieldData(std::as_const(*tangential));
+            for (Index f:impl::meshData(mesh).owned_faces) {
+                contribution.source[mesh.owner(f)]+=flux[f];
+                if (!mesh.boundaryFace(f)) contribution.source[mesh.neighbour(f)]-=flux[f];
+            }
         }
         using Snapshot = typename std::remove_reference_t<decltype(state)>::DiffusionSnapshot;
         auto freeze = [&]() -> ScalarField {
@@ -62,7 +72,7 @@ void assembleDiffusion(Equation<T>& equation, const Coefficient& coefficient, do
                 return coefficient;
         };
         state.diffusion.push_back({std::make_shared<Snapshot>(Snapshot{
-                                       freeze(), field, std::move(gradient), *options.diffusion}),
+                                       freeze(), field, std::move(gradient), *options.diffusion, std::move(tangential)}),
                                    factor});
     } else {
         addDiffusion(contribution, coefficient, field, *options.gradient, *options.diffusion);
@@ -111,6 +121,98 @@ void laplacian(Equation<T>& equation, const ScalarField& diffusivity, double fac
     assembleDiffusion(equation, *face, factor, options);
 }
 
+namespace {
+bool positiveDefinite(const Tensor3& k) {
+    for (int i=0;i<3;++i)
+        for (int j=0;j<3;++j)
+            if (!std::isfinite(k[i][j]) || k[i][j]!=k[j][i]) return false;
+    // Sylvester's criterion on the symmetric tensor.
+    const double minor=k[0][0]*k[1][1]-k[0][1]*k[0][1];
+    const double determinant=dot(k[0],cross(k[1],k[2]));
+    return k[0][0]>0 && minor>0 && determinant>0 && std::isfinite(determinant);
+}
+
+// Split Sf.K.grad into an implicit normal part and a deferred tangential flux.
+// Save precisely the latter, so faceFlux() and the assembled equation agree
+// even if the solution or the tensor changes before flux recovery.
+template<class Sample>
+void tensorDiffusion(Equation<double>& equation, double factor, const OperatorOptions& options,
+                     Sample sample) {
+    requireFinite(factor);
+    const auto& field=*equationState(equation).unknown;
+    const auto& mesh=field.mesh();
+    backend().synchronize(field);
+    VectorField gradient(mesh,FieldLocation::Cell,"equ.tensorGradient");
+    impl::operators::gradientForExchange(field,gradient,*options.gradient);
+    backend().synchronizeUpdated(gradient);
+    ScalarField normal(mesh,FieldLocation::Face,"equ.normalConductivity");
+    ScalarField tangential(mesh,FieldLocation::Face,"equ.tangentialFlux");
+    const auto* g=impl::fieldData(std::as_const(gradient));
+    auto* coefficient=impl::fieldData(normal);
+    auto* flux=impl::fieldData(tangential);
+    bool valid=true;
+    for (Index f:impl::meshData(mesh).owned_faces) {
+        const auto k=sample(f);
+        if (!positiveDefinite(k)) {valid=false; continue;}
+        const auto n=mesh.faceNormal(f);
+        const auto kn=dot(k,n);
+        coefficient[f]=dot(n,kn);
+        const auto grad=mesh.boundaryFace(f) ? g[mesh.owner(f)]
+            : impl::operators::internalFaceValue(gradient,f);
+        flux[f]=mesh.faceArea(f)*dot(kn-coefficient[f]*n,grad);
+        if (!std::isfinite(flux[f]) || !(coefficient[f]>0)) valid=false;
+    }
+    if (!backend().all(valid))
+        throw std::invalid_argument("diffusion requires finite symmetric positive definite conductivity");
+    backend().synchronizeUpdated(normal);
+    backend().synchronizeUpdated(tangential);
+    if (*options.diffusion==DiffusionMethod::Orthogonal)
+        assembleDiffusion(equation,normal,factor,options,std::move(tangential));
+    else
+        assembleDiffusion(equation,normal,factor,options,std::move(tangential),std::move(gradient));
+}
+} // namespace
+
+void laplacian(Equation<double>& equation,const Tensor3& k,double factor,const std::string& term,
+               const OperatorOptions& overrides) {
+    auto options=equation.options(term);
+    options.overlay(overrides);
+    tensorDiffusion(equation,factor,options,[&](Index){return k;});
+}
+
+void laplacian(Equation<double>& equation,const TensorField& k,double factor,const std::string& term,
+               const OperatorOptions& overrides) {
+    auto options=equation.options(term);
+    options.overlay(overrides);
+    const auto& mesh=equationState(equation).unknown->mesh();
+    if (&k.mesh()!=&mesh || (k.location()!=FieldLocation::Cell && k.location()!=FieldLocation::Face))
+        throw std::invalid_argument("conductivity must be a cell or face tensor on the equation mesh");
+    k.validateStorage();
+    backend().synchronize(k);
+    if (k.location()==FieldLocation::Face) {
+        tensorDiffusion(equation,factor,options,[&](Index f){return impl::fieldData(k)[f];});
+        return;
+    }
+    bool valid=true;
+    for (Index i:impl::meshData(mesh).owned_cells)
+        valid=valid && positiveDefinite(impl::fieldData(k)[i]);
+    if (!backend().all(valid))
+        throw std::invalid_argument("cell conductivity must be symmetric positive definite");
+    // Interpolate each row using the coefficient scheme and its boundary traces.
+    TensorField faces(mesh,FieldLocation::Face,"equ.faceConductivity");
+    VectorField row(mesh,FieldLocation::Cell);
+    VectorField values(mesh,FieldLocation::Face);
+    row.useCalculatedBoundary();
+    for (int i=0;i<3;++i) {
+        row.evaluate(k,[i](Tensor3 value){return value[i];});
+        interpolate(row,values,options.coefficientInterpolation.value_or(*options.interpolation),
+                    options.coefficientGradient.value_or(*options.gradient));
+        for (Index f:impl::meshData(mesh).owned_faces)
+            impl::fieldData(faces)[f][i]=impl::fieldData(std::as_const(values))[f];
+    }
+    tensorDiffusion(equation,factor,options,[&](Index f){return impl::fieldData(std::as_const(faces))[f];});
+}
+
 ScalarField faceFlux(const Equation<double>& equation, const ScalarField& solution) {
     const auto& equation_state = equationState(equation);
     requireCellField(solution, equation_state.unknown->mesh());
@@ -125,9 +227,10 @@ ScalarField faceFlux(const Equation<double>& equation, const ScalarField& soluti
         // Only consumers of a face flux need this second evaluation. The
         // gradient, limiter inputs and boundary conditions are assembly-time
         // snapshots, independent of subsequent solves or field changes.
-        const auto correction =
+        auto correction =
             diffusionCorrection(snapshot.coefficient, snapshot.iterate,
                                 snapshot.gradient ? &*snapshot.gradient : nullptr, snapshot.method);
+        if (snapshot.tangential) correction += *snapshot.tangential;
         const auto increment =
             frozenDiffusionFlux(snapshot.coefficient, value, correction, unusedGradient);
         result.addScaled(contribution.factor, increment);

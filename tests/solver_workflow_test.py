@@ -66,7 +66,7 @@ def sequence(case, name, expected):
 
 
 def check_pvd(case, name, expected):
-    run(POST, "-case", case, "-time", f"{name}/all",
+    run(POST, "-case", case, "-run", f"{name}", "-time", "all",
         "-format", "vtk", "tecplot")
     path = case / "post" / name / "series.pvd"
     datasets = ET.parse(path).findall("./Collection/DataSet")
@@ -86,22 +86,23 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
     # A scalar-only case uses a complete named profile with no vector default.
     required = clone_case(base, "required-solvers", "heat")
     path = required / "numerics/solution.bs"
-    settings = path.read_text().splitlines()
-    for missing in ("kspType", "pcType", "absoluteTolerance", "relativeTolerance", "maxIterations"):
-        key = "equation.temperature." + missing
-        path.write_text("\n".join(line for line in settings if not line.startswith(key + " ")) + "\n")
-        for count in (1, 2):
-            error = run("mpirun", "-np", count, SOLVER,
-                        "-case", required, success=False)
-            assert f"{path}: missing entry {key}" in error.stderr
-            assert not (required / "results").exists()
+    for count in (1, 2):
+        for bad, reason in (("linearSolver temperature { relativeTol 1e-8 }", "missing linearSolver temperature method"),
+                            ("equation.temperature.kspType bcgs", "missing linearSolver temperature method")):
+            path.write_text(bad + "\n")
+            error = run("mpirun", "-np", count, SOLVER, "-case", required, "-check", success=False)
+            assert reason in error.stderr, error.stderr
+        path.write_text("linearSolver temperature { method cg }\n")
+        output = run("mpirun", "-np", count, SOLVER, "-case", required, "-show-config").stdout
+        assert "linearSolver.temperature.preconditioner = blockJacobi  [default]" in output
+        assert not (required / "results").exists()
 
     heat = clone_case(base, "heat", "heat")
     (heat / "physics/thermal.bs").write_text("density 1\nheatCapacity 1\nconductivity 0\nsource 2\n")
-    (heat / "output.bs").write_text("directory results\ntimeName final\nwriteInterval 2\n")
+    (heat / "output.bs").write_text("directory results\nrun final\nwriteInterval 2\n")
     for count in (1, 2, 4):
         name = f"np{count}"
-        run("mpirun", "-np", count, SOLVER, "-case", heat, "-time", name)
+        run("mpirun", "-np", count, SOLVER, "-case", heat, "-run", name)
         directory = sequence(heat, name, [0.02, 0.04, 0.05])
         for time in (0.02, 0.04, 0.05):
             assert all(abs(v[0] - 2*time) < 1e-11 for v in values(directory / f"{time:g}", "T").values())
@@ -121,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
         xyz[0] += 10.0
         lines[i] = " ".join(map(str, xyz))
     mesh_path.write_text("\n".join(lines) + "\n")
-    mismatch = run(POST, "-case", heat, "-time", "np4/all",
+    mismatch = run(POST, "-case", heat, "-run", "np4", "-time", "all",
                    "-format", "vtk", success=False)
     assert "mesh provenance" in mismatch.stderr
     mesh_path.write_text(original_mesh)
@@ -135,13 +136,13 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
         assert "ghostLayers" in error.stderr
     for layers in (3, 4):
         entry.write_text(original_entry + f"\nghostLayers {layers}\n")
-        run("mpirun", "-np", 2, SOLVER, "-case", ghost, "-time", f"layers{layers}")
+        run("mpirun", "-np", 2, SOLVER, "-case", ghost, "-run", f"layers{layers}")
     compare(ghost / "results/layers3", ghost / "results/layers4", "T")
 
     transport = clone_case(base, "transport", "transport")
     for count in (1, 2, 4):
         run("mpirun", "-np", count, SOLVER,
-            "-case", transport, "-time", f"np{count}")
+            "-case", transport, "-run", f"np{count}")
         sequence(transport, f"np{count}", [0.01, 0.02, 0.03, 0.04, 0.05])
         if count > 1:
             for time in (0.01, 0.03, 0.05):
@@ -162,16 +163,16 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
         "equation.concentration.convection upwind\n"
         "equation.concentration.diffusion orthogonal\n")
     (coupled / "numerics/solution.bs").write_text(
-        "equation.temperature.kspType bcgs\n"
-        "equation.temperature.pcType bjacobi\n"
-        "equation.temperature.absoluteTolerance 1e-14\n"
-        "equation.temperature.relativeTolerance 1e-12\n"
-        "equation.temperature.maxIterations 1000\n"
-        "equation.concentration.kspType bcgs\n"
-        "equation.concentration.pcType bjacobi\n"
-        "equation.concentration.absoluteTolerance 1e-14\n"
-        "equation.concentration.relativeTolerance 1e-12\n"
-        "equation.concentration.maxIterations 1000\n"
+        "linearSolver.temperature.method bicgstab\n"
+        "linearSolver.temperature.preconditioner blockJacobi\n"
+        "linearSolver.temperature.absoluteTol 1e-14\n"
+        "linearSolver.temperature.relativeTol 1e-12\n"
+        "linearSolver.temperature.maxIterations 1000\n"
+        "linearSolver.concentration.method bicgstab\n"
+        "linearSolver.concentration.preconditioner blockJacobi\n"
+        "linearSolver.concentration.absoluteTol 1e-14\n"
+        "linearSolver.concentration.relativeTol 1e-12\n"
+        "linearSolver.concentration.maxIterations 1000\n"
         "couplingIterations 100\ncouplingTolerance 1e-12\n")
     field = (coupled / "fields/initial/T.field").read_text()
     field = field.replace("type fixedValue value (1)", "type zeroGradient")
@@ -212,10 +213,10 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
 
     # 数值时间排序不是字典序排序；ParaView 读取的必须是物理时间，不是序号。
     (heat / "control.bs").write_text("startTime 0\nendTime 10\ndeltaT 2\n")
-    (heat / "output.bs").write_text("directory results\ntimeName final\nwriteInterval 1\n")
-    run(SOLVER, "-case", heat, "-time", "ordered")
+    (heat / "output.bs").write_text("directory results\nrun final\nwriteInterval 1\n")
+    run(SOLVER, "-case", heat, "-run", "ordered")
     pvd = check_pvd(heat, "ordered", [2.0, 4.0, 6.0, 8.0, 10.0])
-    run(POST, "-case", heat, "-time", "ordered/latest", "-format", "vtk")
+    run(POST, "-case", heat, "-run", "ordered", "-time", "latest", "-format", "vtk")
     assert (pvd.parent / "10.vtu").exists()
 
     # 有 ParaView 时检查真实读取器，不以 XML 语法正确冒充可视化软件可用。
@@ -232,9 +233,9 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
         run("pvpython", check)
         print("ParaView: PVD time steps and VTU cell values passed")
 
-    (heat / "output.bs").write_text("directory results\ntimeName final\nwriteInterval 0\n")
+    (heat / "output.bs").write_text("directory results\nrun final\nwriteInterval 0\n")
     run("mpirun", "-np", 2, SOLVER, "-case", heat, success=False)
-    (heat / "output.bs").write_text("directory results\ntimeName final\n")
+    (heat / "output.bs").write_text("directory results\nrun final\n")
     with (heat / "physics/thermal.bs").open("a") as stream:
         stream.write("misspelledProperty 1\n")
     error = run("mpirun", "-np", 2, SOLVER, "-case", heat, success=False)

@@ -4,6 +4,17 @@
 #include <type_traits>
 
 namespace babelsim {
+EquationDescription Case::equationDescription(const std::string& name, const std::string& field) const {
+    for (const auto& entry : m_implementation->modules)
+        for (const auto& equation : entry.second.equations)
+            if (equation.name == name) return equation;
+    EquationDescription result;
+    result.name = name;
+    result.unknown = field;
+    result.terms = {"convection", "diffusion"};
+    return result;
+}
+
 void Case::bindEquationIdentity(const std::string& name, const void* field, bool vector,
                                 const std::vector<std::string>& terms) const {
     auto& state = *m_implementation;
@@ -33,6 +44,8 @@ EquationControl Case::bindEquationControl(const std::string& name, const Field<T
     auto result = io::readEquationOptions(read.methods(), read.solution(), name,
                                           std::vector<std::string>(terms.begin(), terms.end()));
     bindEquationIdentity(name, &field, std::is_same_v<T, Vec3>, terms);
+    if (m_implementation->checking)
+        m_implementation->report.equations[name] = {field.name(), result};
     return result;
 }
 EquationControl readEquationControl(const Case& problem, const std::string& name,

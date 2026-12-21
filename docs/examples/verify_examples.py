@@ -23,8 +23,11 @@ ROOT = Path(__file__).resolve().parents[2]
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "build/docs-refresh")
+    parser.add_argument("--build-dir", type=Path, default=ROOT / "build",
+                        help="directory used for framework and example build products")
     args = parser.parse_args()
     output = args.output.resolve()
+    build = args.build_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="tutorials-", dir=output))
     records: list[dict[str, object]] = []
@@ -57,21 +60,22 @@ def main() -> int:
         return values
 
     report: dict[str, object] = dict(createdUTC=datetime.now(timezone.utc).isoformat(),
-                                   workDirectory=str(work), scope="tutorial execution, API linkage and I/O; no physical validation")
+                                   workDirectory=str(work), buildDirectory=str(build),
+                                   scope="tutorial execution, API linkage and I/O; no physical validation")
     try:
-        run("build-examples", ["make", "-f", "docs/examples/Makefile", "-j4"])
-        run("build-sdk-project", ["make", "-f", "docs/examples/Makefile", "sdk-example"])
-        solve = ROOT / "build/babelsim-solve"
+        run("build-examples", ["make", "-f", "docs/examples/Makefile", f"BUILD={build}", "-j4"])
+        run("build-sdk-project", ["make", "-f", "docs/examples/Makefile", f"BUILD={build}", "sdk-example"])
+        solve = build / "babelsim-solve"
         cases: dict[str, Path] = {}
         for template in ("heat", "transport", "simple", "piso", "custom-heat", "coupled"):
             case = work / template
             cases[template] = case
             run(f"create-{template}", [sys.executable, ROOT / "docs/examples/create_case.py",
                                       "--template", template, "--output", case])
-            program = (ROOT / "build/examples/custom-heat" if template == "custom-heat" else
-                       ROOT / "build/examples/coupled-scalar" if template == "coupled" else solve)
+            program = (build / "examples/custom-heat" if template == "custom-heat" else
+                       build / "examples/coupled-scalar" if template == "coupled" else solve)
             for ranks in (1, 2, 4):
-                command: list[object] = [program, "-case", case, "-time", f"np{ranks}"]
+                command: list[object] = [program, "-case", case, "-run", f"np{ranks}"]
                 if ranks > 1:
                     command = ["mpirun", "-np", ranks] + command
                 run(f"run-{template}-np{ranks}", command)
@@ -89,47 +93,43 @@ def main() -> int:
                     run(f"compare-{template}-np{ranks}", [sys.executable, ROOT / "tools/compare_parallel_results.py",
                         case / "results/np1", snapshot, "--atol", tolerance, "--rtol", tolerance])
         heat = cases["heat"]
-        run("sdk-custom-heat", [ROOT / "build/examples/sdk-project/custom-heat", "-case", cases["custom-heat"], "-time", "sdk"])
+        run("sdk-custom-heat", [build / "examples/sdk-project/custom-heat", "-case", cases["custom-heat"], "-run", "sdk"])
         run("compare-sdk-heat", [sys.executable, ROOT / "tools/compare_parallel_results.py",
             cases["custom-heat"] / "results/np1", cases["custom-heat"] / "results/sdk", "--atol", "1e-12", "--rtol", "1e-12"])
         for ranks in (2, 4):
-            run(f"sdk-custom-heat-np{ranks}", ["mpirun", "-np", ranks, ROOT / "build/examples/sdk-project/custom-heat",
-                "-case", cases["custom-heat"], "-time", f"sdk{ranks}"])
+            run(f"sdk-custom-heat-np{ranks}", ["mpirun", "-np", ranks, build / "examples/sdk-project/custom-heat",
+                "-case", cases["custom-heat"], "-run", f"sdk{ranks}"])
             run(f"compare-sdk-heat-np{ranks}", [sys.executable, ROOT / "tools/compare_parallel_results.py",
                 cases["custom-heat"] / "results/sdk", cases["custom-heat"] / f"results/sdk{ranks}", "--atol", "1e-8", "--rtol", "1e-8"])
-        run("registered-custom-heat", [ROOT / "build/examples/registered-heat", "-case", cases["custom-heat"], "-time", "registered"])
-        run("registered-built-in-heat", [ROOT / "build/examples/registered-heat", "-case", heat, "-time", "registered"])
+        run("registered-custom-heat", [build / "examples/registered-heat", "-case", cases["custom-heat"], "-run", "registered"])
+        run("registered-built-in-heat", [build / "examples/registered-heat", "-case", heat, "-run", "registered"])
         run("compare-public-heat", [sys.executable, ROOT / "tools/compare_parallel_results.py",
             heat / "results/np1", cases["custom-heat"] / "results/np1", "--atol", "1e-12", "--rtol", "1e-12"])
         for template in ("heat", "custom-heat"):
             methods = cases[template] / "numerics/methods.bs"
             methods.write_text(methods.read_text().replace("time euler", "time bdf2"))
-            program = solve if template == "heat" else ROOT / "build/examples/custom-heat"
-            run(f"bdf2-{template}", [program, "-case", cases[template], "-time", "bdf2"])
+            program = solve if template == "heat" else build / "examples/custom-heat"
+            run(f"bdf2-{template}", [program, "-case", cases[template], "-run", "bdf2"])
             methods.write_text(methods.read_text().replace("time bdf2", "time euler"))
         run("compare-bdf2-public-heat", [sys.executable, ROOT / "tools/compare_parallel_results.py",
             heat / "results/bdf2", cases["custom-heat"] / "results/bdf2", "--atol", "1e-12", "--rtol", "1e-12"])
-        run("post-series", [ROOT / "build/babelsim-post", "-case", heat, "-time", "np1/all", "-format", "vtk"])
+        run("post-series", [build / "babelsim-post", "-case", heat, "-run", "np1", "-time", "all", "-format", "vtk"])
         pvd = ET.parse(heat / "post/np1/series.pvd")
         assert [float(node.attrib["timestep"]) for node in pvd.findall(".//DataSet")] == [.01, .02, .03, .04, .05]
         for node in pvd.findall(".//DataSet"):
             tree = ET.parse(heat / "post/np1" / node.attrib["file"])
             assert tree.find(".//Piece").attrib["NumberOfCells"] == "128"
-        run("post-latest", [ROOT / "build/babelsim-post", "-case", heat, "-time", "np1/latest", "-format", "vtk", "tecplot"])
+        run("post-latest", [build / "babelsim-post", "-case", heat, "-run", "np1", "-time", "latest", "-format", "vtk", "tecplot"])
         assert (heat / "post/np1/0.05.dat").is_file()
-        restart = work / "restart"
-        run("create-restart", [sys.executable, ROOT / "docs/examples/create_case.py", "--template", "heat", "--output", restart])
-        initial = restart / "fields/initial/T.field"
-        relative = os.path.relpath(heat / "results/np1/0.03", initial.parent)
-        initial.write_text(initial.read_text().replace("internal uniform (0)", f"internal file {relative}"))
-        (restart / "control.bs").write_text("startTime 0.03\nendTime 0.05\ndeltaT 0.01\n")
-        run("restart-np2", ["mpirun", "-np", 2, solve, "-case", restart, "-time", "continued"])
+        restart = heat
+        (restart / "case.bs").write_text("solver heat\nrestart {\n    run np1\n    time 0.03\n    fields T\n}\n")
+        run("restart-np2", ["mpirun", "-np", 2, solve, "-case", restart, "-run", "continued"])
         run("compare-restart", [sys.executable, ROOT / "tools/compare_parallel_results.py",
             heat / "results/np1/0.05", restart / "results/continued/0.05", "--atol", "1e-8", "--rtol", "1e-8"])
         single = work / "one-cell"
         run("create-one-cell", [sys.executable, ROOT / "docs/examples/create_case.py", "--template", "heat", "--output", single])
         shutil.copyfile(ROOT / "docs/examples/one-cell.mesh", single / "mesh/domain.mesh")
-        run("read-one-cell-mesh", [solve, "-case", single, "-time", "meshFormat"])
+        run("read-one-cell-mesh", [solve, "-case", single, "-run", "meshFormat"])
         load(single / "results/meshFormat", "T", 1)
         inputs = sorted(path for path in heat.rglob("*") if path.is_file() and "results" not in path.parts and "post" not in path.parts)
         before = {path: path.read_bytes() for path in inputs}

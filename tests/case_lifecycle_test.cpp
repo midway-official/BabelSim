@@ -40,8 +40,8 @@ int main() {
                 "a created field was silently treated as a file-loaded field");
         require(near(detail::fieldData(initialized)[0], 1.0),
                 "created field initialization was not applied");
-        problem.output(tensor);
-        problem.output(first, false);
+        problem.output.select(tensor);
+        problem.output.exclude(first);
         auto& faceVector = problem.create.faceVectorField("faceVector", {1.0, 2.0, 3.0});
         auto& faceTensor = problem.create.faceTensorField("faceTensor");
         auto& faceScalar = problem.create.faceScalarField("faceScalar", 2.5);
@@ -51,13 +51,12 @@ int main() {
                 &problem.fields.faceTensorField("faceTensor") == &faceTensor &&
                 &problem.fields.faceScalarField("faceScalar") == &faceScalar,
                 "face lookup did not return the declared field");
-        rejected = false;
-        try { problem.output(faceScalar); }
-        catch (const std::invalid_argument&) { rejected = true; }
-        require(rejected, "unsupported face output was silently accepted");
+        problem.output.select(faceScalar);
+        problem.output.select(faceVector);
+        problem.output.select(faceTensor);
         ScalarField copy(first);
         rejected = false;
-        try { problem.output(copy); }
+        try { problem.output.select(copy); }
         catch (const std::invalid_argument&) { rejected = true; }
         require(rejected, "non-owned Field was registered for Case output");
 
@@ -103,11 +102,13 @@ int main() {
         try { problem.create.homogeneousCorrection(foreign, "foreignCorrection"); }
         catch (const std::invalid_argument&) { mesh_rejected = true; }
         require(mesh_rejected, "correction accepted a foreign mesh");
-        problem.output(correction);
+        problem.output.select(correction);
         problem.finalizeInitialization();
-        problem.write();
+        problem.output.writeNow();
         const auto written = problem.definition().root / problem.read.outputControl().directory
             / "lifecycle" / "rank-0000" / "TPrime.csv";
+        for (const auto* name:{"faceScalar","faceVector","faceTensor"})
+            require(std::filesystem::is_regular_file(written.parent_path()/(std::string(name)+".csv")),"missing face output");
         require(std::filesystem::is_regular_file(written), "registered correction was not written");
     }
     {

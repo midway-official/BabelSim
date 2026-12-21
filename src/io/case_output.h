@@ -2,6 +2,7 @@
 
 #include "babelsim/case.h"
 #include "parallel/parallel.h"
+#include <set>
 
 namespace babelsim::io {
 
@@ -26,6 +27,10 @@ struct OutputFields {
     }
 };
 
+void validateObservations(const Mesh&,const OutputControl&,const OutputFields&);
+void writeBoundaries(const std::filesystem::path&,const Mesh&,const ParallelContext&,const OutputControl&,const OutputFields&);
+void writeObservations(const std::filesystem::path&,const Mesh&,const ParallelContext&,const OutputControl&,const OutputFields&,
+                       const std::map<std::string,double>& metrics,double time,int step,std::set<std::string>& initialized);
 void requireName(const std::string& name);
 OutputPaths outputPaths(const CaseDefinition&, const OutputControl&, const std::string& run_name);
 std::string timeName(double time);

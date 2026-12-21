@@ -18,7 +18,7 @@ struct Metadata {
     int version = 0;
     std::string time_name;
     int ranks = 0;
-    Index global_cell_count = 0;
+    Index global_cell_count = 0,global_face_count=0;
     std::vector<FieldOutputInfo> fields;
 };
 
@@ -79,11 +79,14 @@ Metadata readMetadata(const std::filesystem::path& path) {
         } else if (key == "global_cell_count" && line.tokens.size() == 2 && !global_cell_count) {
             result.global_cell_count = integer(line.tokens[1], path);
             global_cell_count = true;
+        } else if (key=="global_face_count" && line.tokens.size()==2 && !result.global_face_count) {
+            result.global_face_count=integer(line.tokens[1],path);
+            if (result.global_face_count<=0) invalid(path,"invalid global face count");
         } else if (key == "field" && line.tokens.size() == 4) {
             const FieldOutputInfo info{line.tokens[1], line.tokens[2],
                                        location(line.tokens[3], path)};
-            if (info.location != FieldLocation::Cell || components(info.type, path) == 0) {
-                invalid(path, "only cell field results are currently supported");
+            if (info.location == FieldLocation::Vertex || components(info.type, path) == 0) {
+                invalid(path, "unsupported result location");
             }
             if (std::find_if(result.fields.begin(), result.fields.end(),
                              [&](const FieldOutputInfo& other) {
@@ -160,6 +163,7 @@ ResultData readParallelResults(const std::filesystem::path& time_directory,
     ResultData result;
     result.time_name = first.time_name;
     result.global_cell_count = first.global_cell_count;
+    result.global_face_count=first.global_face_count;
     if (first.version == 2)
         result.cell_vertices.resize(global_cell_count);
     if (first.version == 3)
@@ -169,16 +173,20 @@ ResultData readParallelResults(const std::filesystem::path& time_directory,
     std::vector<std::vector<bool>> seen;
     for (const FieldOutputInfo& info : first.fields) {
         const int count = components(info.type, time_directory);
+        const bool face=info.location==FieldLocation::Face;
+        const Index n=face ? first.global_face_count : global_cell_count;
+        if (n<=0) invalid(time_directory,"missing face count");
+        (face ? result.face_centres : result.cell_centres).resize(n);
         result.fields.push_back(
             {info, count,
-             std::vector<double>(static_cast<std::size_t>(global_cell_count) * count)});
-        seen.emplace_back(static_cast<std::size_t>(global_cell_count), false);
+             std::vector<double>(static_cast<std::size_t>(n) * count)});
+        seen.emplace_back(static_cast<std::size_t>(n), false);
     }
 
     for (const auto& rank_directory : rank_directories) {
         const Metadata metadata = readMetadata(rank_directory / "metadata.bs");
         if (metadata.version != first.version || metadata.time_name != first.time_name ||
-            metadata.ranks != first.ranks ||
+            metadata.ranks != first.ranks || metadata.global_face_count!=first.global_face_count ||
             metadata.global_cell_count != first.global_cell_count ||
             !sameFields(metadata.fields, first.fields)) {
             invalid(rank_directory, "metadata does not match the other ranks");
@@ -238,13 +246,16 @@ ResultData readParallelResults(const std::filesystem::path& time_directory,
                 if (values.size() != header.size())
                     invalid(path, "malformed CSV record");
                 const int id = integer(values[0], path);
-                if (id < 0 || id >= global_cell_count ||
+                if (id < 0 || static_cast<size_t>(id)>=seen[field].size() ||
                     seen[field][static_cast<std::size_t>(id)]) {
                     invalid(path, "duplicate or out-of-range global cell id");
                 }
-                number(values[1], path);
-                number(values[2], path);
-                number(values[3], path);
+                auto& centres=descriptor.info.location==FieldLocation::Cell ? result.cell_centres : result.face_centres;
+                const Vec3 point{number(values[1],path),number(values[2],path),number(values[3],path)};
+                for (std::size_t prior=0;prior<field;++prior)
+                    if (result.fields[prior].info.location==descriptor.info.location && norm(centres[id]-point)>0)
+                        invalid(path,"inconsistent centre across result fields");
+                centres[id]=point;
                 const std::size_t begin = static_cast<std::size_t>(id) * descriptor.components;
                 for (int component = 0; component < descriptor.components; ++component) {
                     result.fields[field].values[begin + component] =

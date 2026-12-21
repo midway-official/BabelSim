@@ -167,7 +167,7 @@ def write_case(case: Path, mesh: Path) -> None:
     (case / "control.bs").write_text(
         "startTime 0\nendTime 1\ndeltaT 1\n", encoding="utf-8")
     (case / "output.bs").write_text(
-        "directory results\ntimeName final\nwriteInterval 1\nwriteFields T\n",
+        "directory results\nrun final\nwriteInterval 1\nwriteFields T\n",
         encoding="utf-8")
 
 

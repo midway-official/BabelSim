@@ -1,8 +1,1 @@
 solver transport
-mesh mesh/transport.mesh
-fields fields/initial
-physics physics/transport.bs
-methods numerics/methods.bs
-solution numerics/solution.bs
-control control.bs
-output output.bs

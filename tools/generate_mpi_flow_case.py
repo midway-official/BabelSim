@@ -96,33 +96,33 @@ def main() -> int:
     if args.solver == "simple":
         methods = "time steady\n" + COMMON_METHODS
         solution = (
-            f"maxIterations {args.max_iterations}\nvelocityRelaxation 0.5\npressureRelaxation 0.3\n"
-            "continuityTolerance 1e-7\nvelocityTolerance 1e-6\n"
-            "momentumTolerance 1e-6\npressureCorrectionTolerance 1e-6\n"
-            "equation.momentum.kspType bcgs\nequation.momentum.pcType bjacobi\n"
-            "equation.momentum.absoluteTolerance 1e-14\n"
-            "equation.momentum.relativeTolerance 1e-8\nequation.momentum.maxIterations 1000\n"
-            "equation.pressureCorrection.kspType cg\nequation.pressureCorrection.pcType hypre\n"
-            "equation.pressureCorrection.absoluteTolerance 1e-14\n"
-            "equation.pressureCorrection.relativeTolerance 1e-7\n"
-            "equation.pressureCorrection.maxIterations 1200\n")
+            f"coupling.maxIterations {args.max_iterations}\ncoupling.velocityRelaxation 0.5\ncoupling.pressureRelaxation 0.3\n"
+            "convergence.continuity 1e-7\nconvergence.velocity 1e-6\n"
+            "convergence.momentum 1e-6\nconvergence.pressureCorrection 1e-6\n"
+            "linearSolver.momentum.method bicgstab\nlinearSolver.momentum.preconditioner blockJacobi\n"
+            "linearSolver.momentum.absoluteTol 1e-14\n"
+            "linearSolver.momentum.relativeTol 1e-8\nlinearSolver.momentum.maxIterations 1000\n"
+            "linearSolver.pressureCorrection.method cg\nlinearSolver.pressureCorrection.preconditioner hypre\n"
+            "linearSolver.pressureCorrection.absoluteTol 1e-14\n"
+            "linearSolver.pressureCorrection.relativeTol 1e-7\n"
+            "linearSolver.pressureCorrection.maxIterations 1200\n")
         control = "startTime 0\nendTime 0\ndeltaT 1\n"
-        output = "directory results\ntimeName final\nwriteFields U p\n"
+        output = "directory results\nrun final\nwriteFields U p\n"
     else:
         methods = "time euler\n" + COMMON_METHODS
         solution = (
-            "maxIterations 1\nnCorrectors 2\nnonOrthogonalCorrections 0\n"
-            "velocityRelaxation 1\ncontinuityTolerance 1e-7\nvelocityTolerance 1e-7\n"
-            "momentumTolerance 1e-6\npressureCorrectionTolerance 1e-7\n"
-            "equation.momentum.kspType bcgs\nequation.momentum.pcType bjacobi\n"
-            "equation.momentum.absoluteTolerance 1e-12\n"
-            "equation.momentum.relativeTolerance 1e-8\nequation.momentum.maxIterations 1000\n"
-            "equation.pressureCorrection.kspType cg\nequation.pressureCorrection.pcType hypre\n"
-            "equation.pressureCorrection.absoluteTolerance 1e-13\n"
-            "equation.pressureCorrection.relativeTolerance 1e-8\n"
-            "equation.pressureCorrection.maxIterations 1200\n")
+            "coupling.maxIterations 1\ncoupling.nCorrectors 2\ncoupling.nonOrthogonalCorrections 0\n"
+            "coupling.velocityRelaxation 1\nconvergence.continuity 1e-7\nconvergence.velocity 1e-7\n"
+            "convergence.momentum 1e-6\nconvergence.pressureCorrection 1e-7\n"
+            "linearSolver.momentum.method bicgstab\nlinearSolver.momentum.preconditioner blockJacobi\n"
+            "linearSolver.momentum.absoluteTol 1e-12\n"
+            "linearSolver.momentum.relativeTol 1e-8\nlinearSolver.momentum.maxIterations 1000\n"
+            "linearSolver.pressureCorrection.method cg\nlinearSolver.pressureCorrection.preconditioner hypre\n"
+            "linearSolver.pressureCorrection.absoluteTol 1e-13\n"
+            "linearSolver.pressureCorrection.relativeTol 1e-8\n"
+            "linearSolver.pressureCorrection.maxIterations 1200\n")
         control = "startTime 0\nendTime 0.01\ndeltaT 0.01\n"
-        output = "directory results\ntimeName final\nwriteInterval 1\nwriteFields U p\n"
+        output = "directory results\nrun final\nwriteInterval 1\nwriteFields U p\n"
     (numerics / "methods.bs").write_text(methods, encoding="utf-8")
     (numerics / "solution.bs").write_text(solution, encoding="utf-8")
     (case / "control.bs").write_text(control, encoding="utf-8")

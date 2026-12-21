@@ -33,14 +33,14 @@ make
 
 ```bash
 python3 docs/examples/create_case.py --template heat --output work/heat
-build/babelsim-solve -case work/heat -time serial
-build/babelsim-post -case work/heat -time serial/all -format vtk
+build/babelsim-solve -case work/heat -run serial
+build/babelsim-post -case work/heat -run serial -time all -format vtk
 ```
 
-结果保存于 `work/heat/results/serial`，时间序列为 `work/heat/post/serial/series.pvd`。`-case` 选择输入目录，case 中的 solver 选择算法；求解 `-time` 是运行名。逐文件解释、成功条件和 MPI 对比见 [首次运行教程](docs/user-guide/quick-start.md)。
+结果保存于 `work/heat/results/serial`，时间序列为 `work/heat/post/serial/series.pvd`。`-run` 选择结果运行名，后处理的 `-time` 选择物理时刻。标准目录下 `case.bs` 只需声明 `solver heat`。逐文件解释、成功条件和 MPI 对比见 [首次运行教程](docs/user-guide/quick-start.md)。
 
 ```bash
-mpirun -np 4 build/babelsim-solve -case work/heat -time mpi4
+mpirun -np 4 build/babelsim-solve -case work/heat -run mpi4
 ```
 
 ## 提供的模型与工具
@@ -65,7 +65,7 @@ mpirun -np 4 build/babelsim-solve -case work/heat -time mpi4
 ```bash
 make -f docs/examples/Makefile -j4
 python3 docs/examples/create_case.py --template custom-heat --output work/customHeat
-build/examples/custom-heat -case work/customHeat -time external
+build/examples/custom-heat -case work/customHeat -run external
 ```
 
 [开发教程](docs/developer-guide/extending-solvers.md)详细解释方程装配、时间历史、错误状态、公开 SDK 链接、内置注册和双场耦合。完整源码与自动验收入口位于 [docs/examples](docs/examples/README.md)。

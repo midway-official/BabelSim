@@ -32,7 +32,7 @@ python3 cases/cavity/validation/generate_cavity_case.py \
     /tmp/cavity-Re1000-N128 --cells 128 --re 1000 --cluster 1.5
 
 TMPDIR=/tmp mpirun -np 8 build/babelsim-solve \
-    -case /tmp/cavity-Re1000-N128 -time validation
+    -case /tmp/cavity-Re1000-N128 -run validation
 
 python3 cases/cavity/validation/validate_cavity.py \
     /tmp/cavity-Re1000-N128/results/validation --re 1000

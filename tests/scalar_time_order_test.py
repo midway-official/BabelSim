@@ -62,12 +62,12 @@ def fixture(kind, steps, shortened):
     (target/"methods.bs").write_text("time bdf2\n" + "\n".join(f"equation.{equation}.{key} {value}" for key,value in
         (("interpolation","corrected"),("gradient","leastSquares"),
          ("convection","upwind" if heat else "linearUpwind"),("diffusion","corrected" if heat else "orthogonal")))+"\n")
-    (target/"solution.bs").write_text("\n".join(f"equation.{equation}.{key} {value}" for key,value in
-        (("kspType","bcgs"),("pcType","bjacobi"),("absoluteTolerance","1e-14"),
-         ("relativeTolerance","1e-13"),("maxIterations","2000")))+"\n")
+    (target/"solution.bs").write_text("\n".join(f"linearSolver.{equation}.{key} {value}" for key,value in
+        (("method","bicgstab"),("preconditioner","blockJacobi"),("absoluteTol","1e-14"),
+         ("relativeTol","1e-13"),("maxIterations","2000")))+"\n")
     dt = 0.2/(steps+(0.5 if shortened else 0))
     (target/"control.bs").write_text(f"startTime 0\nendTime 0.2\ndeltaT {dt:.17g}\n")
-    (target/"output.bs").write_text("directory results\ntimeName final\nwriteInterval 100000\n")
+    (target/"output.bs").write_text("directory results\nrun final\nwriteInterval 100000\n")
     boundary = "\n".join(f"{patch} {{ type " + ("fixedValue value (0)" if heat or index==0 else "zeroGradient") + " }"
                          for index,patch in enumerate(PATCHES))
     (target/f"fields/{name}.field").write_text(f"field {name}\n{{\ntype scalar\nlocation cell\ninternal file initial.dat\n"
@@ -83,7 +83,7 @@ def fixture(kind, steps, shortened):
 
 def run(target, field, ranks):
     label = f"np{ranks}"
-    result = subprocess.run(["mpirun", "-np", str(ranks), str(SOLVER), "-case", str(target), "-time", label],
+    result = subprocess.run(["mpirun", "-np", str(ranks), str(SOLVER), "-case", str(target), "-run", label],
         env=ENV, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
     (target/f"{label}.log").write_text(result.stdout)
     assert result.returncode == 0, (target, ranks, result.stdout[-3000:])

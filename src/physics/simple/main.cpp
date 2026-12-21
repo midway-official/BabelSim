@@ -29,6 +29,8 @@ SolverResult runSimple(Case& problem) {
     const auto V = geometry::cellVolumes(problem.mesh());
     const auto Sf = geometry::faceAreaVectors(problem.mesh());
     const auto Af = geometry::faceAreas(problem.mesh());
+    problem.output.metric("U",0);
+    problem.output.metric("p",0);
     problem.finalizeInitialization();
 
     bool converged = false;
@@ -107,6 +109,8 @@ SolverResult runSimple(Case& problem) {
             && rU <= config.convergence.momentum && dU <= config.convergence.velocity
             && dP <= config.convergence.pressureCorrection && mass.relative <= config.convergence.continuity);
 
+        problem.output.metric("U",velocitySolve.relative_residual);
+        problem.output.metric("p",pressureLinearResidual);
         reporter.iteration(iter + 1, config.coupling.maxIterations, converged, {
             {"mass", mass.relative}, {"dU", dU}, {"rU", rU}, {"dP", dP},
             {"linP", pressureLinearResidual}, {"dTurb", dTurbulence}, {"rTurb", rTurbulence},
@@ -114,7 +118,7 @@ SolverResult runSimple(Case& problem) {
         if (converged) break;
     }
     if (!converged) return SolverResult::notConverged();
-    write(problem, readTimeControl(problem).start, 0);
+    problem.output.writeNow();
     return SolverResult::completed();
 }
 const SolverRegistration simple("simple", runSimple, &builtin::simple());

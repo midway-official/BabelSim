@@ -44,7 +44,7 @@ SolverResult runCoupledScalar(Case& problem) {
             }
         }
         if (!converged) return SolverResult::notConverged();
-        write(problem,time);
+        problem.output.writeNow(time);
     }
     return SolverResult::completed();
 }

@@ -55,7 +55,7 @@ public:
         muEff.useCalculatedBoundary();
         boundTransportFields();
         updateViscosity();
-        problem.output(mut);
+        problem.output.select(mut);
     }
 
     const char* modelName() const override { return "standard k-epsilon"; }

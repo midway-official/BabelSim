@@ -1,4 +1,5 @@
 #include "equation_state.h"
+#include "babelsim/math.h"
 
 namespace babelsim::equ {
 
@@ -54,15 +55,13 @@ void addRhs(Equation<T>& equation, const Field<T>& b) {
 }
 namespace {
 template <class T>
-Field<T> applyOwned(const Equation<T>& equation, const Field<T>& field) {
-    const auto& equation_state = equationState(equation);
-    const auto& mesh = equation_state.unknown->mesh();
+Field<T> applyOwned(const DiscreteEquation<T>& coefficients, const Field<T>& field) {
+    const auto& mesh = impl::execution().mesh();
     requireCellField(field, mesh);
     backend().synchronize(field);
     Field<T> y(mesh, FieldLocation::Cell, "equ.apply");
     auto* values = impl::fieldData(y);
     const auto* xv = impl::fieldData(field);
-    const auto& coefficients = equation_state.coefficients;
     const auto& geometry = impl::meshData(mesh);
     for (Index i : geometry.owned_cells)
         values[i] = coefficients.diagonal[i] * xv[i];
@@ -83,13 +82,13 @@ Field<T> applyOwned(const Equation<T>& equation, const Field<T>& field) {
 
 template <class T>
 Field<T> apply(const Equation<T>& equation, const Field<T>& field) {
-    auto y = applyOwned(equation, field);
+    auto y = applyOwned(equationState(equation).coefficients, field);
     backend().synchronizeUpdated(y);
     return y;
 }
 template <class T>
 Field<T> residual(const Equation<T>& equation, const Field<T>& field) {
-    auto r = applyOwned(equation, field);
+    auto r = applyOwned(equationState(equation).coefficients, field);
     const auto& coefficients = equationState(equation).coefficients;
     auto* values = impl::fieldData(r);
     for (Index i : impl::meshData(field.mesh()).owned_cells)
@@ -205,7 +204,7 @@ double square(Vec3 value) {
 
 template <class T>
 double relativeResidual(const equ::Equation<T>& equation, const Field<T>& field) {
-    const auto ax = equ::applyOwned(equation, field);
+    const auto ax = equ::applyOwned(equationState(equation).coefficients, field);
     const auto* values = detail::fieldData(ax);
     const auto& source = equ::equationState(equation).coefficients.source;
     double local[3]{}, global[3]{};
@@ -220,3 +219,39 @@ double relativeResidual(const equ::Equation<T>& equation, const Field<T>& field)
 template double relativeResidual(const equ::Equation<double>&, const ScalarField&);
 template double relativeResidual(const equ::Equation<Vec3>&, const VectorField&);
 } // namespace babelsim::diagnostics
+
+namespace babelsim::math {
+namespace {
+template<class Coefficient>
+VectorField vectorLaplacian(const Coefficient& k,const VectorField& u,const OperatorOptions& options) {
+    const auto& mesh=detail::execution().mesh();
+    equ::requireCellField(u,mesh);
+    equ::backend().synchronize(u);
+    VectorDiscreteEquation matrix(mesh);
+    addDiffusion(matrix,k,u,*options.gradient,*options.diffusion);
+    auto result=equ::applyOwned(matrix,u);
+    auto* values=detail::fieldData(result);
+    for (Index i:detail::meshData(mesh).owned_cells)
+        values[i]=(1./mesh.cellVolume(i))*(matrix.source[i]-values[i]);
+    equ::backend().synchronizeUpdated(result);
+    result.useCalculatedBoundary();
+    return result;
+}
+}
+VectorField laplacian(double k,const VectorField& u,const OperatorOptions& opts) {
+    return vectorLaplacian(k,u,opts.resolved());
+}
+VectorField laplacian(const ScalarField& k,const VectorField& u,const OperatorOptions& opts) {
+    const auto options=opts.resolved();
+    if (&k.mesh()!=&u.mesh() || &u.mesh()!=&detail::execution().mesh() || k.location()==FieldLocation::Vertex)
+        throw std::invalid_argument("vector laplacian requires cell or face coefficients on the same mesh");
+    if (k.location()==FieldLocation::Face) {
+        equ::backend().synchronize(k);
+        return vectorLaplacian(k,u,options);
+    }
+    auto interpolation=options;
+    if (options.coefficientInterpolation) interpolation.interpolation=options.coefficientInterpolation;
+    if (options.coefficientGradient) interpolation.gradient=options.coefficientGradient;
+    return vectorLaplacian(math::interpolate(k,interpolation),u,options);
+}
+}

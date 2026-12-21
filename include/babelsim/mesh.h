@@ -138,6 +138,7 @@ private:
     friend struct detail::MeshAccess;
     struct Storage {
         Index global_cell_count = 0;
+        Index global_face_count = 0;
         Index ghost_layers = 0;
         bool orthogonal_geometry = true;
 
@@ -199,6 +200,7 @@ public:
     Index cellCount() const {
         return static_cast<Index>(m_storage.cell_face_offsets.size() - 1U);
     }
+    Index globalFaceCount() const { return m_storage.global_face_count; }
     Index globalCellCount() const { return m_storage.global_cell_count; }
     Index faceCount() const { return static_cast<Index>(m_storage.face_owner.size()); }
     MeshPartitionInfo partitionInfo() const;
@@ -280,7 +282,7 @@ private:
     Mesh& operator=(const Mesh&) = default;
     Mesh& operator=(Mesh&&) noexcept = default;
     void setPartition(
-        Index global_cells,
+        Index global_cells, Index global_faces,
         Index layers,
         std::vector<Index> cell_ids,
         std::vector<Index> cell_owners,

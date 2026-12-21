@@ -24,7 +24,7 @@ SolverResult transport(Case& problem) {
         A.reset(); equ::ddt(A,1.0,old); equ::div(A,phi);
         equ::laplacian(A,D, -1); equ::source(A,Q);
         if(!equ::solve(A,C).converged()) return SolverResult::notConverged();
-        write(problem,time);
+        problem.output.writeNow(time);
     }
     return SolverResult::completed();
 }
@@ -39,8 +39,8 @@ SolverResult coupled(Case& problem) {
     ScalarField& previousC = problem.create.scalarField("previousC", 0.0);
     const double D = problem.read.physics().nonnegative("diffusivity");
     const double a = problem.read.physics().number("coupling");
-    problem.output(T);
-    problem.output(C);
+    problem.output.select(T);
+    problem.output.select(C);
     auto time=time::makeStepper(problem);
     auto oldT=time::history(T),oldC=time::history(C);
     auto A=equ::createEquation(problem, "temperature", T, {"diffusion"});
@@ -64,7 +64,7 @@ SolverResult coupled(Case& problem) {
             }
         }
         if (!converged) return SolverResult::notConverged();
-        write(problem,time);
+        problem.output.writeNow(time);
     }
     return SolverResult::completed();
 }
@@ -85,11 +85,11 @@ SolverResult vectorResponse(Case& problem) {
     stress.evaluate([](Vec3) { return Tensor3{{Vec3{1, 2, 3}, Vec3{4, 5, 6}, Vec3{7, 8, 9}}}; });
     problem.create.faceVectorField("faceU");
     problem.create.faceTensorField("faceStress");
-    problem.output(U);
-    problem.output(p);
-    problem.output(rAU);
-    problem.output(energy);
-    problem.output(stress);
+    problem.output.select(U);
+    problem.output.select(p);
+    problem.output.select(rAU);
+    problem.output.select(energy);
+    problem.output.select(stress);
     auto time=time::makeStepper(problem);
     auto old=time::history(U);
     auto A=equ::createEquation(problem, "momentum", U, {"convection", "diffusion"});
@@ -106,7 +106,7 @@ SolverResult vectorResponse(Case& problem) {
         if(!equ::solve(P,p).converged()) return SolverResult::notConverged();
         math::subtract(rAU, math::grad(p, P.options()), U);
         energy.evaluate(U, [](Vec3 velocity) { return 0.5*squaredNorm(velocity); });
-        write(problem,time);
+        problem.output.writeNow(time);
     }
     return SolverResult::completed();
 }

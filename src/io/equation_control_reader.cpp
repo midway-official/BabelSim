@@ -18,26 +18,46 @@ EquationControl readEquationOptions(const Methods& methods, const Parameters& pa
         numericalName(term);
         auto options = result.spatial;
         options.overlay(methods.equationTermOptions(name, term));
-        options.requireComplete(name + ".term." + term);
+        if (methods.strict) {
+            const auto& base = methods.named.at("equation." + name).options;
+            auto specified = base;
+            specified.overlay(methods.equationTermOptions(name, term));
+            const auto require = [&](bool provided, const std::string& key) {
+                if (!provided)
+                    throw std::invalid_argument("strict mode requires " + name + "." + key +
+                                                " for term " + term);
+            };
+            if (term == "diffusion") {
+                require(bool(specified.diffusion), "diffusion");
+                if (options.diffusion != DiffusionMethod::Orthogonal)
+                    require(bool(specified.gradient), "gradient");
+            } else if (term == "convection") {
+                require(bool(specified.convection), "convection");
+                if (options.convection == ConvectionMethod::LinearUpwind)
+                    require(bool(specified.gradient), "gradient");
+                if (options.convection == ConvectionMethod::Central)
+                    require(bool(specified.interpolation), "interpolation");
+            }
+        }
         if (!result.terms.emplace(term, options).second)
             throw std::invalid_argument("duplicate equation term " + name + "." + term);
     }
     const auto& p = parameters;
     auto& c = result.linear;
-    const auto prefix = "equation." + name + ".";
-    const auto solver = p.word(prefix + "kspType");
+    const auto prefix = "linearSolver." + name + ".";
+    const auto solver = p.word(prefix + "method");
     if (solver == "cg")
         c.solver = LinearSolverType::ConjugateGradient;
-    else if (solver == "bcgs")
+    else if (solver == "bicgstab")
         c.solver = LinearSolverType::BiCGSTAB;
     else if (solver == "gmres")
         c.solver = LinearSolverType::GMRES;
     else if (solver == "fgmres")
         c.solver = LinearSolverType::FGMRES;
     else
-        throw std::invalid_argument(p.sourcePath().string() + ": unknown KSP type for " + name +
+        throw std::invalid_argument(p.sourcePath().string() + ": unknown linear method for " + name +
                                     ": " + solver);
-    const auto preconditioner = p.word(prefix + "pcType");
+    const auto preconditioner = p.word(prefix + "preconditioner", "blockJacobi");
     if (preconditioner == "none")
         c.preconditioner = PreconditionerType::None;
     else if (preconditioner == "icc")
@@ -46,18 +66,18 @@ EquationControl readEquationOptions(const Methods& methods, const Parameters& pa
         c.preconditioner = PreconditionerType::Hypre;
     else if (preconditioner == "gamg")
         c.preconditioner = PreconditionerType::GAMG;
-    else if (preconditioner == "bjacobi")
+    else if (preconditioner == "blockJacobi")
         c.preconditioner = PreconditionerType::BlockJacobi;
     else if (preconditioner == "asm")
         c.preconditioner = PreconditionerType::ASM;
     else if (preconditioner == "jacobi")
         c.preconditioner = PreconditionerType::Jacobi;
     else
-        throw std::invalid_argument(p.sourcePath().string() + ": unknown PC type for " + name +
+        throw std::invalid_argument(p.sourcePath().string() + ": unknown preconditioner for " + name +
                                     ": " + preconditioner);
-    c.absolute_tolerance = p.number(prefix + "absoluteTolerance");
-    c.relative_tolerance = p.number(prefix + "relativeTolerance");
-    c.max_iterations = p.integer(prefix + "maxIterations");
+    c.absolute_tolerance = p.number(prefix + "absoluteTol", c.absolute_tolerance);
+    c.relative_tolerance = p.number(prefix + "relativeTol", c.relative_tolerance);
+    c.max_iterations = p.integer(prefix + "maxIterations", c.max_iterations);
     c.warm_start = p.boolean(prefix + "warmStart", c.warm_start);
     c.preconditioner_rebuild_interval =
         p.integer(prefix + "preconditionerRebuildInterval", c.preconditioner_rebuild_interval);

@@ -20,9 +20,9 @@
 ```bash
 make -f docs/examples/Makefile -j4
 python3 docs/examples/create_case.py --template custom-heat --output work/customHeat
-build/examples/custom-heat -case work/customHeat -time external
+build/examples/custom-heat -case work/customHeat -run external
 python3 docs/examples/create_case.py --template coupled --output work/coupled
-build/examples/coupled-scalar -case work/coupled -time serial
+build/examples/coupled-scalar -case work/coupled -run serial
 ```
 
 产物为 build/examples/custom-heat、coupled-scalar、registered-heat。最后一个同时链接正式求解器和示例注册项，可用于验证同一启动器按 case 分派。
@@ -33,7 +33,7 @@ build/examples/coupled-scalar -case work/coupled -time serial
 
 ```bash
 make -f docs/examples/Makefile sdk-example
-build/examples/sdk-project/custom-heat -case work/customHeat -time sdk
+build/examples/sdk-project/custom-heat -case work/customHeat -run sdk
 ```
 
 生成的 sdk-project 包含 `sdk/include/`、`sdk/lib/libbabelsim.a`、两个源文件与独立 Makefile；不包含 src/internal、Eigen 或 MPI/PETSc 头。源文件使用标准 g++ 编译，MPI/PETSc 等仅在链接阶段加入。仍需要运行库，不代表可脱离 PETSc/MPI 独立执行。

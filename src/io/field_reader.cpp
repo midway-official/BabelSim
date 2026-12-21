@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -173,6 +174,7 @@ void readNonuniformCellValues(const std::filesystem::path& data_path, Field<T>& 
         values[index] = value;
         seen[index] = true;
     };
+    std::vector<Vec3> centres;
     const auto read_csv = [&](const std::filesystem::path& csv_path) {
         std::ifstream csv(csv_path);
         if (!csv)
@@ -208,6 +210,8 @@ void readNonuniformCellValues(const std::filesystem::path& data_path, Field<T>& 
                 throw std::runtime_error("unexpected data after restart field value in " +
                                          csv_path.string() + ":" + std::to_string(line_number));
             store(global_id, value, csv_path, line_number);
+            if (centres.empty()) centres.resize(global_cells);
+            centres[global_id]={x,y,z};
         }
     };
 
@@ -264,8 +268,34 @@ void readNonuniformCellValues(const std::filesystem::path& data_path, Field<T>& 
     auto* local = detail::fieldData(field);
     for (Index cell = 0; cell < field.mesh().cellCount(); ++cell) {
         const Index global_id = detail::globalCellId(field.mesh(), cell);
+        const auto& expected=field.mesh().cellCentre(cell);
+        if (!centres.empty() && !(norm(centres[global_id]-expected)<=1e-12*(1+norm(expected))))
+            throw std::runtime_error("restart cell centre mismatch at global id "+std::to_string(global_id));
         local[static_cast<std::size_t>(cell)] = values[static_cast<std::size_t>(global_id)];
     }
+}
+
+template<class T> T sample(const NumericTable& table,double x) {
+    T result{};
+    if constexpr (std::is_same_v<T,double>) result=table(x);
+    else if constexpr (std::is_same_v<T,Vec3>) result={table(x,0),table(x,1),table(x,2)};
+    else for (int i=0;i<9;++i) result[i/3][i%3]=table(x,i);
+    return result;
+}
+template<class T>
+typename Field<T>::BoundarySource readBoundarySource(Reader& input, const std::filesystem::path& path,
+                                                      const Mesh& mesh, Index patch) {
+    const bool time=input.take().text=="table";
+    const auto file=path.parent_path()/input.take().text;
+    auto table=std::make_shared<NumericTable>(file);
+    if (table->components()!=componentCount<T>()) input.fail(file.string()+": wrong boundary component count");
+    if (time) return [table](Index,double t){ return sample<T>(*table,t); };
+    const auto& ids=table->coordinates();
+    for (double id:ids) if (id<0 || std::floor(id)!=id) input.fail("boundary file requires integer global face IDs");
+    for (Index f:mesh.patchFaces(patch))
+        if (!std::binary_search(ids.begin(),ids.end(),detail::globalFaceId(mesh,f)))
+            input.fail(file.string()+": missing global face "+std::to_string(detail::globalFaceId(mesh,f)));
+    return [table,&mesh](Index f,double){return sample<T>(*table,detail::globalFaceId(mesh,f));};
 }
 
 template <typename T>
@@ -319,13 +349,20 @@ void read(const std::filesystem::path& path, Field<T>& field, const char* type_n
                 const BoundaryType kind = boundaryType(input);
                 BoundaryCondition<T> condition;
                 condition.type = kind;
+                typename Field<T>::BoundarySource source;
                 if (kind == BoundaryType::FixedValue || kind == BoundaryType::FixedGradient ||
                     kind == BoundaryType::InletOutlet) {
                     input.take("value");
-                    condition.value = readValue<T>(input);
+                    if (input.nextIs("table") || input.nextIs("file"))
+                        source=readBoundarySource<T>(input,path,field.mesh(),patch);
+                    else {
+                        if (input.nextIs("uniform")) input.take();
+                        condition.value = readValue<T>(input);
+                    }
                 }
                 input.take("}");
                 field.setBoundary(patch, condition);
+                if (source) field.setBoundarySource(patch,std::move(source));
                 configured[static_cast<std::size_t>(patch)] = true;
             }
             input.take("}");

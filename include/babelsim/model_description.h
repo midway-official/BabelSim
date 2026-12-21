@@ -16,8 +16,8 @@ namespace babelsim {
 class Case;
 
 enum class ParameterDictionary { Physics, Solution };
-enum class ParameterType { Number, Integer, Boolean, Word };
-using ParameterValue = std::variant<double, int, bool, std::string>;
+enum class ParameterType { Number, Integer, Boolean, Word, Vector, Tensor, Array, Table };
+using ParameterValue = std::variant<double, int, bool, std::string, Vec3, Tensor3, std::vector<double>, NumericTable>;
 
 // Parsed values have a stable value type. Reading them does not parse files,
 // consume additional configuration, or change fields and time state.
@@ -28,6 +28,10 @@ public:
     int integer(const std::string& name) const;
     bool boolean(const std::string& name) const;
     const std::string& word(const std::string& name) const;
+    const Vec3& vector(const std::string& key) const { return std::get<Vec3>(value(key)); }
+    const Tensor3& tensor(const std::string& key) const { return std::get<Tensor3>(value(key)); }
+    const std::vector<double>& array(const std::string& key) const { return std::get<std::vector<double>>(value(key)); }
+    const NumericTable& table(const std::string& key) const { return std::get<NumericTable>(value(key)); }
     const ParameterValue& value(const std::string& name) const;
     void insert(const std::string& name, ParameterValue value);
 private:
@@ -71,6 +75,9 @@ struct FieldDescription {
     FieldInitialization initialization = FieldInitialization::File;
     // HomogeneousCorrection names the physical field whose boundaries it uses.
     std::string source_field{};
+    // An empty list inherits module defaults. A nonempty list narrows the
+    // allowed patch conditions for this particular field.
+    std::vector<std::string> boundary_types{};
 };
 
 struct EquationDescription {
@@ -118,10 +125,16 @@ template<class T> struct ParameterMember { using Type = T; static constexpr bool
 template<class T> struct ParameterMember<std::optional<T>> { using Type = T; static constexpr bool optional = true; };
 template<class T> constexpr ParameterType parameterType() {
     static_assert(std::is_same_v<T, double> || std::is_same_v<T, int> ||
-        std::is_same_v<T, bool> || std::is_same_v<T, std::string>, "unsupported configuration member type");
+        std::is_same_v<T, bool> || std::is_same_v<T, std::string> || std::is_same_v<T,Vec3> ||
+        std::is_same_v<T,Tensor3> || std::is_same_v<T,std::vector<double>> ||
+        std::is_same_v<T,NumericTable>, "unsupported configuration member type");
     if constexpr (std::is_same_v<T, double>) return ParameterType::Number;
     else if constexpr (std::is_same_v<T, int>) return ParameterType::Integer;
     else if constexpr (std::is_same_v<T, bool>) return ParameterType::Boolean;
+    else if constexpr (std::is_same_v<T,Vec3>) return ParameterType::Vector;
+    else if constexpr (std::is_same_v<T,Tensor3>) return ParameterType::Tensor;
+    else if constexpr (std::is_same_v<T,std::vector<double>>) return ParameterType::Array;
+    else if constexpr (std::is_same_v<T,NumericTable>) return ParameterType::Table;
     else return ParameterType::Word;
 }
 }
@@ -131,6 +144,34 @@ template<class T> constexpr ParameterType parameterType() {
 // Parsing/binding happens once during initialization; loops read ordinary members.
 template<class Config> class ConfigurationDescription : public ModuleDescription {
 public:
+    template<class Value> class Option {
+        ConfigurationDescription& spec_;
+        std::size_t index_;
+        ParameterDescription& get() { return spec_.parameters.at(index_); }
+    public:
+        explicit Option(ConfigurationDescription& spec) : spec_(spec), index_(spec.parameters.size()-1) {}
+        Option& unit(std::string u) { get().unit=std::move(u); return *this; }
+        Option& description(std::string s) { get().explanation=std::move(s); return *this; }
+        Option& defaultValue(Value v) { get().required=false; get().default_value=std::move(v); return *this; }
+        Option& example(Value v) { get().template_value=std::move(v); return *this; }
+        Option& min(double v) { get().minimum=v; get().exclusive_minimum=false; return *this; }
+        Option& max(double v) { get().maximum=v; get().exclusive_maximum=false; return *this; }
+        Option& positive() { get().minimum=0; get().exclusive_minimum=true; return *this; }
+        Option& choices(std::vector<std::string> v) { get().choices=std::move(v); return *this; }
+    };
+    template<class... Members> auto declare(ParameterDictionary dictionary,std::string key,Members... members) {
+        using Member=std::decay_t<decltype((std::declval<Config&>() .* ... .* members))>;
+        ParameterDescription p;
+        p.name=std::move(key); p.dictionary=dictionary;
+        bind(std::move(p),members...);
+        return Option<typename detail::ParameterMember<Member>::Type>(*this);
+    }
+    template<class... Members> auto physics(std::string key,Members... members) {
+        return declare(ParameterDictionary::Physics,std::move(key),members...);
+    }
+    template<class... Members> auto solution(std::string key,Members... members) {
+        return declare(ParameterDictionary::Solution,std::move(key),members...);
+    }
     template<class... Members> void bind(ParameterDescription parameter, Members... members) {
         using Member = std::decay_t<decltype((std::declval<Config&>() .* ... .* members))>;
         using Value = typename detail::ParameterMember<Member>::Type;

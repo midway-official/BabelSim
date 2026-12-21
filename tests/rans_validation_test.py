@@ -29,7 +29,7 @@ EQUATIONS = args.equations.resolve()
 def run(case, ranks, label, expected=0, executable="babelsim-solve"):
     binary = EQUATIONS if executable == "rans_equations_test" else SOLVER
     command = ["mpirun", "-np", str(ranks), str(binary)]
-    command += [str(case)] if executable == "rans_equations_test" else ["-case", str(case), "-time", label]
+    command += [str(case)] if executable == "rans_equations_test" else ["-case", str(case), "-run", label]
     result = subprocess.run(command, cwd=ROOT, env=ENV, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
     (BASE / (case.name + "-" + label + ".log")).write_text(result.stdout)
@@ -71,22 +71,22 @@ def case(label, model, method="euler", dt=0.01, end=0.1, fixed=False, clipping=F
         ])
     (target / "numerics/methods.bs").write_text("\n".join(methods) + "\n")
     (target / "control.bs").write_text(f"startTime 0\nendTime {end}\ndeltaT {dt}\n")
-    (target / "output.bs").write_text("directory results\ntimeName final\nwriteInterval 100000\n")
+    (target / "output.bs").write_text("directory results\nrun final\nwriteInterval 100000\n")
     solution_lines = []
     for name in equation_names:
         solution_lines.extend([
-            f"equation.{name}.kspType bcgs",
-            f"equation.{name}.pcType bjacobi",
-            f"equation.{name}.absoluteTolerance 1e-14",
-            f"equation.{name}.relativeTolerance 1e-12",
-            f"equation.{name}.maxIterations 2000",
+            f"linearSolver.{name}.method bicgstab",
+            f"linearSolver.{name}.preconditioner blockJacobi",
+            f"linearSolver.{name}.absoluteTol 1e-14",
+            f"linearSolver.{name}.relativeTol 1e-12",
+            f"linearSolver.{name}.maxIterations 2000",
         ])
     solution = (
         "\n".join(solution_lines) + "\n"
-        f"maxIterations {40 if clipping else 3000}\n"
-        "velocityTolerance 1e-9\ncontinuityTolerance 1e-9\n"
-        "pressureCorrectionTolerance 1e-9\nmomentumTolerance 1e-9\n")
-    if model != "none": solution += "turbulenceRelaxation 0.7\nturbulenceTolerance 1e-10\n"
+        f"coupling.maxIterations {40 if clipping else 3000}\n"
+        "convergence.velocity 1e-9\nconvergence.continuity 1e-9\n"
+        "convergence.pressureCorrection 1e-9\nconvergence.momentum 1e-9\n")
+    if model != "none": solution += "turbulence.relaxation 0.7\nconvergence.turbulence 1e-10\n"
     (target / "numerics/solution.bs").write_text(solution)
     physics = f"density 1\ndynamicViscosity 0.01\nturbulenceModel {model}\n"
     if clipping: physics += "kMin 1\nepsilonMin 1\n"
@@ -142,7 +142,7 @@ def use_piso(fixture):
     path = fixture / "case.bs"
     path.write_text(path.read_text().replace("solver transientSimple", "solver piso"))
     path = fixture / "numerics/solution.bs"
-    path.write_text(re.sub(r"(?m)^maxIterations \d+$", "maxIterations 1", path.read_text()))
+    path.write_text(re.sub(r"(?m)^coupling.maxIterations \d+$", "coupling.maxIterations 1", path.read_text()))
 
 
 summary = {"evidence": str(BASE), "decay": [], "steady": []}
@@ -203,7 +203,7 @@ for ranks in (1,2,4):
 
 use_piso(fixture)
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text() + "turbulenceMaxIterations 3\n")
+path.write_text(path.read_text() + "turbulence.maxIterations 3\n")
 for ranks in (1,2,4):
     run(fixture, ranks, f"piso-np{ranks}", expected=2)
     assert not (fixture / "results" / f"piso-np{ranks}").exists()
@@ -211,9 +211,9 @@ for ranks in (1,2,4):
 fixture = case("piso-linear-rejection", "kOmega", dt=0.01, end=0.01, fixed=True)
 use_piso(fixture)
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text().replace("equation.kTransport.pcType bjacobi",
-    "equation.kTransport.pcType jacobi").replace("equation.kTransport.maxIterations 2000",
-    "equation.kTransport.maxIterations 1"))
+path.write_text(path.read_text().replace("linearSolver.kTransport.preconditioner blockJacobi",
+    "linearSolver.kTransport.preconditioner jacobi").replace("linearSolver.kTransport.maxIterations 2000",
+    "linearSolver.kTransport.maxIterations 1"))
 for ranks in (1,2,4):
     text = run(fixture, ranks, f"np{ranks}", expected=2)
     assert "linear=inexact" in text and "converged=true" not in text
@@ -225,8 +225,8 @@ for ranks in (1,2,4):
 fixture = case("piso-segregated-komega", "kOmega", "bdf2", dt=0.01, end=0.03)
 use_piso(fixture)
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text().replace("turbulenceRelaxation 0.7", "turbulenceRelaxation 1")
-    + "turbulenceCoupling segregated\ninitializePotentialFlow 1\n")
+path.write_text(path.read_text().replace("turbulence.relaxation 0.7", "turbulence.relaxation 1")
+    + "turbulence.coupling segregated\ncoupling.initializePotentialFlow 1\n")
 w_old = k_old = 1.0
 w_older = k_older = 1.0
 for step in range(3):
@@ -247,8 +247,8 @@ for ranks in (1, 2, 4):
 fixture = case("komega-viscosity-bound", "kOmega", dt=0.001, end=0.001)
 use_piso(fixture)
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text().replace("turbulenceRelaxation 0.7", "turbulenceRelaxation 1")
-    + "turbulenceCoupling segregated\n")
+path.write_text(path.read_text().replace("turbulence.relaxation 0.7", "turbulence.relaxation 1")
+    + "turbulence.coupling segregated\n")
 path = fixture / "physics/thermal.bs"
 path.write_text(path.read_text()+"maxTurbulentViscosityRatio 10\n")
 (fixture / "fields/initial/omega.field").write_text(field("omega", "scalar", "1e-20"))
@@ -258,9 +258,9 @@ for ranks in (1, 2, 4):
     assert min(values(fixture, f"np{ranks}", "omega").values()) > 0
 
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text().replace("turbulenceRelaxation 1", "turbulenceRelaxation 0.7"))
+path.write_text(path.read_text().replace("turbulence.relaxation 1", "turbulence.relaxation 0.7"))
 text = run(fixture, 1, "invalid-relaxation", expected=1)
-assert "requires turbulenceRelaxation 1" in text
+assert "requires turbulence.relaxation 1" in text
 summary["segregated_piso"] = "sequential BDF2 recurrence, viscosity bound, relaxation validation: passed"
 
 # Grouping the model's iterations must change work scheduling, not time history
@@ -270,15 +270,15 @@ for model in ("SA", "kOmega", "kEpsilon"):
     fixture = case("grouped-piso-" + model, model, method="bdf2", dt=0.01, end=0.03)
     use_piso(fixture)
     path = fixture / "numerics/solution.bs"
-    base_settings = path.read_text().replace("maxIterations 1", "maxIterations 200")
-    path.write_text(base_settings + "turbulenceCorrectors 1\n")
+    base_settings = path.read_text().replace("coupling.maxIterations 1", "coupling.maxIterations 200")
+    path.write_text(base_settings + "turbulence.correctors 1\n")
     reference_log = run(fixture, 1, "reference")
     names = {"SA": ["nuTilda", "mut"], "kOmega": ["k", "omega", "mut"],
              "kEpsilon": ["k", "epsilon", "mut"]}[model]
     reference = {name: values(fixture, "reference", name) for name in names}
     reference_passes = sum(map(int, re.findall(r"^PISO (\d+) .*converged=true", reference_log, re.M)))
     for ranks in (1, 2, 4):
-        path.write_text(base_settings + "turbulenceCorrectors 4\n")
+        path.write_text(base_settings + "turbulence.correctors 4\n")
         text = run(fixture, ranks, f"grouped-np{ranks}")
         completed = re.findall(r"^PISO (\d+) .*converged=true", text, re.M)
         assert len(completed) == 3 and "linear=inexact" not in text
@@ -286,7 +286,7 @@ for model in ("SA", "kOmega", "kEpsilon"):
         for name, expected in reference.items():
             actual = values(fixture, f"grouped-np{ranks}", name)
             assert max(abs(actual[i] - expected[i]) for i in actual) < 1e-8, (model, ranks, name)
-    path.write_text(base_settings + "turbulenceMaxIterations 2\nturbulenceCorrectors 3\n")
+    path.write_text(base_settings + "turbulence.maxIterations 2\nturbulence.correctors 3\n")
     run(fixture, 1, "invalid-corrector-limit", expected=1)
     grouped.append(model)
 summary["grouped_piso"] = dict(models=grouped, ranks=[1, 2, 4], steps=3,

@@ -13,19 +13,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def methods(names: list[str], time: str) -> str:
-    return "time " + time + "\n" + "".join(
-        f"equation.{name}.{key} {value}\n"
-        for name in names for key, value in (
-            ("interpolation", "linear"), ("gradient", "greenGauss"),
-            ("convection", "upwind"), ("diffusion", "orthogonal")))
+    result = f"time {time}\n"
+    for name in names:
+        result += f"\nequation {name} {{\n"
+        if name in ("momentum", "transport"):
+            result += "    convection upwind\n"
+        result += "    diffusion orthogonal\n}\n"
+    return result
 
 
 def linear(names: list[str]) -> str:
-    return "".join(f"equation.{name}.{key} {value}\n"
-                   for name in names for key, value in (
-                       ("kspType", "bcgs"), ("pcType", "hypre"),
-                       ("absoluteTolerance", "1e-14"),
-                       ("relativeTolerance", "1e-10"), ("maxIterations", "1000")))
+    return "".join(f"\nlinearSolver {name} {{\n    method bicgstab\n"
+                   "    preconditioner hypre\n    relativeTol 1e-10\n    absoluteTol 1e-14\n}\n"
+                   for name in names)
 
 
 def field(name: str, kind: str, initial: str, boundaries: dict[str, str]) -> str:
@@ -58,23 +58,19 @@ def create(template: str, target: Path) -> None:
         for face, patch, kind in zip(("minus_x", "plus_x", "minus_y", "plus_y", "minus_z", "plus_z"), patches, kinds):
             command += ["--patch", face, patch, kind]
         subprocess.run(command, check=True)
-        (target / "case.bs").write_text(
-            f"solver {solver}\nmesh mesh/domain.mesh\nfields fields/initial\n"
-            "physics physics/model.bs\nmethods numerics/methods.bs\n"
-            "solution numerics/solution.bs\ncontrol control.bs\noutput output.bs\n")
+        (target / "case.bs").write_text(f"solver {solver}\n")
         (target / "control.bs").write_text("startTime 0\nendTime 0.05\ndeltaT 0.01\n")
-        (target / "output.bs").write_text("directory results\ntimeName final\nwriteInterval 1\n")
+        (target / "output.bs").write_text("run baseline\nwriteInterval 1\n")
         (target / "numerics/methods.bs").write_text(methods(names, "steady" if template == "simple" else "euler"))
         algorithm = ""
         if template == "simple":
-            algorithm = ("maxIterations 1200\nvelocityRelaxation 0.5\npressureRelaxation 0.3\n"
-                         "continuityTolerance 1e-7\nvelocityTolerance 1e-6\n"
-                         "momentumTolerance 1e-6\npressureCorrectionTolerance 1e-6\n")
+            algorithm = ("coupling {\n    maxIterations 1200\n    velocityRelaxation 0.5\n"
+                         "    pressureRelaxation 0.3\n}\nconvergence {\n    continuity 1e-7\n"
+                         "    velocity 1e-6\n    momentum 1e-6\n    pressureCorrection 1e-6\n}\n")
         elif template == "piso":
-            algorithm = ("maxIterations 1\nnCorrectors 2\nmaxCorrectors 4\nvelocityRelaxation 1\n"
-                         "continuityTolerance 1e-8\n")
+            algorithm = "coupling {\n    maxIterations 1\n    nCorrectors 2\n    maxCorrectors 4\n}\n"
         elif template == "coupled":
-            algorithm = "couplingIterations 100\ncouplingTolerance 1e-10\n"
+            algorithm = "coupling { maxIterations 100 }\nconvergence { coupling 1e-10 }\n"
         (target / "numerics/solution.bs").write_text(algorithm + linear(names))
         if flow:
             (target / "physics/model.bs").write_text("density 1\ndynamicViscosity 0.01\nturbulenceModel none\n")
@@ -102,7 +98,7 @@ def create(template: str, target: Path) -> None:
                 (target / "physics/model.bs").write_text("diffusivity 0.1\ncoupling 0.2\n")
                 scalar.update(hot="type fixedValue value (0)")
                 (target / "fields/initial/C.field").write_text(field("C", "scalar", "0", scalar))
-                (target / "output.bs").write_text("directory results\ntimeName final\nwriteInterval 1\nwriteFields T C total\n")
+                (target / "output.bs").write_text("run baseline\nwriteInterval 1\nwriteFields T C total\n")
             else:
                 (target / "physics/model.bs").write_text("density 1\nheatCapacity 1\nconductivity 0.1\nsource 0\n")
     except BaseException:

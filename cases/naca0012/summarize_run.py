@@ -13,7 +13,7 @@ def summarize(run):
     mesh_report=json.loads((run/'mesh'/'mesh_quality.json').read_text())
     cell_count=mesh_report['cell_count']
     steps={}
-    folders=sorted((run/'results').iterdir()) if (run/'results').exists() else []
+    folders=sorted((run/'results/final').iterdir()) if (run/'results/final').exists() else []
     for folder in folders:
         if not folder.is_dir() or folder.name=='final': continue
         try: float(folder.name)

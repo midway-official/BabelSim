@@ -1,15 +1,19 @@
 #include "case_state.h"
 #include "babelsim/numerics_io.h"
 #include "io/distributed_mesh_reader.h"
+#include "io/module_description_support.h"
 
 #include <chrono>
 
 namespace babelsim {
 namespace {
-RuntimeControl runtimeControl(const CaseDefinition& definition, const Methods& methods) {
+RuntimeControl runtimeControl(const CaseDefinition& definition, const Methods& methods, const io::Restart& restart) {
     RuntimeControl result;
     result.methods = methods;
     result.time = readTimeControlFile(definition.control_file);
+    if (restart.frame) result.time.start_time=restart.frame->time();
+    if (restart.step && restart.method!=detail::module_description::timeName(methods.time))
+        throw std::invalid_argument("checkpoint requires the original time method");
     result.validate();
     return result;
 }
@@ -23,12 +27,20 @@ Case::Implementation::Implementation(const std::filesystem::path& directory,
       parallel(ParallelContext::active()),
       mesh(io::readDistributedMesh(definition.mesh_file, parallel, definition.ghost_layers)),
       paths(io::outputPaths(definition, output, run_name)),
-      run_time(mesh, runtimeControl(definition, readMethodsFile(definition.methods_file)),
-               parallel) {}
+      restart(definition,output,mesh),
+      run_time(mesh, runtimeControl(definition, readMethodsFile(definition.methods_file),restart),
+               parallel) {
+    if (!run_name.empty()) { output.run=run_name; report.run_override=true; }
+    if (restart.step) run_time.setTime(restart.frame->time(),restart.step,restart.dt);
+}
 
 void Case::Implementation::write(const std::filesystem::path& directory) {
     const auto start = std::chrono::steady_clock::now();
-    io::writeResult(directory, mesh, parallel, run_time.time(), selectedFields());
+    const auto selected=selectedFields();
+    if (!selected.scalars.empty() || !selected.vectors.empty() || !selected.tensors.empty())
+        io::writeResult(directory, mesh, parallel, run_time.time(), selected);
+    if (!output.boundary_fields.empty())
+        io::writeBoundaries(directory,mesh,parallel,output,allFields());
     run_time.recordOutput(
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
 }
@@ -41,7 +53,7 @@ void Case::Implementation::writeStep() {
 }
 
 Case::Case(const std::filesystem::path& directory, const std::string& run_name)
-    : load(*this), create(*this), fields(*this), read(*this),
+    : load(*this), create(*this), fields(*this), read(*this), output(*this),
       m_implementation(std::make_unique<Implementation>(directory, run_name)) {}
 Case::~Case() = default;
 
@@ -70,14 +82,6 @@ int Case::step() const {
     return m_implementation->run_time.step();
 }
 
-int readWriteInterval(const Case& problem) {
-    return problem.read.outputControl().write_interval;
-}
-void write(Case& problem, double value, int step) {
-    problem.setTime(value, step, problem.read.timeControl().delta_t);
-    problem.write();
-}
-
 const TimeControl& Case::Read::timeControl() const {
     return owner_.m_implementation->run_time.timeControl();
 }
@@ -89,13 +93,46 @@ void Case::setTime(double value, int step_value, double dt) {
         throw std::logic_error("cannot change a finished case");
     m_implementation->requireReady();
     m_implementation->run_time.setTime(value, step_value, dt);
+    for (const auto& field:m_implementation->fields)
+        std::visit([&](const auto& f){ f->setBoundaryTime(value); },field.value);
 }
-void Case::write() {
-    m_implementation->requireReady();
-    m_implementation->writeStep();
-    // Explicit writes update both the time series and the latest written snapshot.
-    // This does not mark the physical calculation converged or complete.
-    m_implementation->write(m_implementation->paths.final);
+void Case::Output::metric(const std::string& field,double value) {
+    auto& state=*owner_.m_implementation;
+    if (!state.output.monitors.empty()) state.metrics[field]=value;
+}
+void Case::Implementation::observe() {
+    requireReady();
+    if (output.monitors.empty() || last_monitored_step==run_time.step()) return;
+    io::writeObservations(paths.series,mesh,parallel,output,allFields(),metrics,run_time.time(),run_time.step(),initialized_monitors);
+    last_monitored_step=run_time.step();
+}
+namespace {
+void requireCurrentStep(const Case& owner,const TimeStepper& clock) {
+    if (&clock.owner()!=&owner || clock.pending() || clock.step()!=owner.step() || clock.value()!=owner.time())
+        throw std::logic_error("output requires the current accepted time step");
+}
+}
+void Case::Output::writeNow(const TimeStepper& clock) {
+    requireCurrentStep(owner_,clock);
+    writeNow();
+}
+void Case::Output::writeIfDue(const TimeStepper& clock) {
+    requireCurrentStep(owner_,clock);
+    auto& state=*owner_.m_implementation;
+    if (clock.step() % state.output.write_interval == 0 || clock.finished()) writeNow();
+    else {
+        state.observe();
+        state.checkpoint();
+    }
+}
+void Case::Output::writeNow() {
+    auto& state=*owner_.m_implementation;
+    state.requireReady();
+    if (state.clock && state.clock->pending()) throw std::logic_error("accept step before writing");
+    state.observe();
+    state.checkpoint();
+    state.writeStep();
+    state.write(state.paths.final);
 }
 
 void Case::finish() {
@@ -103,6 +140,9 @@ void Case::finish() {
     if (state.finished)
         return;
     m_implementation->requireReady();
+    if (state.clock && state.clock->pending()) throw std::logic_error("accept step before finishing");
+    state.observe();
+    state.checkpoint();
     state.writeStep();
     if (state.paths.final != state.paths.series / io::timeName(time()))
         state.write(state.paths.final);

@@ -1,17 +1,24 @@
-maxIterations 5000
-velocityRelaxation 0.5
-pressureRelaxation 0.3
-continuityTolerance 1e-8
-velocityTolerance 1e-6
-# momentum
-equation.momentum.kspType bcgs
-equation.momentum.pcType bjacobi
-equation.momentum.absoluteTolerance 1e-14
-equation.momentum.relativeTolerance 1e-8
-equation.momentum.maxIterations 1000
-# pressureCorrection
-equation.pressureCorrection.kspType cg
-equation.pressureCorrection.pcType hypre
-equation.pressureCorrection.absoluteTolerance 1e-14
-equation.pressureCorrection.relativeTolerance 1e-8
-equation.pressureCorrection.maxIterations 1000
+coupling {
+    maxIterations 5000
+    velocityRelaxation 0.5
+    pressureRelaxation 0.3
+}
+
+convergence {
+    continuity 1e-8
+    velocity 1e-6
+}
+
+linearSolver momentum {
+    method bicgstab
+    preconditioner blockJacobi
+    absoluteTol 1e-14
+    relativeTol 1e-8
+}
+
+linearSolver pressureCorrection {
+    method cg
+    preconditioner hypre
+    absoluteTol 1e-14
+    relativeTol 1e-8
+}

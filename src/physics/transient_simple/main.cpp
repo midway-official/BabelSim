@@ -29,17 +29,16 @@ SolverResult runTransientSimple(Case& problem) {
     const auto V = geometry::cellVolumes(problem.mesh());
     const auto Sf = geometry::faceAreaVectors(problem.mesh());
     const auto Af = geometry::faceAreas(problem.mesh());
-    const int writeInterval = readWriteInterval(problem);
-    time::HistoryGroup histories;
-    auto& U_old = histories.addHistory(U);
-    histories.trackForRollback(p, phi);
-    turbulence.registerTimeState(histories);
-    auto time = time::makeStepper(problem);
+    auto time = problem.timeStepper();
+    auto& U_old = time.history(U);
+    time.histories().trackForRollback(p, phi);
+    turbulence.registerTimeState(time.histories());
+    problem.output.metric("U",0);
+    problem.output.metric("p",0);
     problem.finalizeInitialization();
 
     while (time.value() < time.end()) {
         time.advance();
-        histories.save(time);
         turbulence.beginStep();
         bool converged = false;
         for (int iter = 0; iter < config.coupling.maxIterations; ++iter) {
@@ -121,6 +120,8 @@ SolverResult runTransientSimple(Case& problem) {
                 && rU <= config.convergence.momentum && dU <= config.convergence.velocity
                 && dP <= config.convergence.pressureCorrection && mass.relative <= config.convergence.continuity);
 
+            problem.output.metric("U",velocitySolve.relative_residual);
+            problem.output.metric("p",pressureLinearResidual);
             reporter.iteration(iter + 1, config.coupling.maxIterations, converged, {
                 {"mass", mass.relative}, {"dU", dU}, {"rU", rU}, {"dP", dP},
                 {"linP", pressureLinearResidual}, {"dTurb", dTurbulence}, {"rTurb", rTurbulence},
@@ -128,7 +129,7 @@ SolverResult runTransientSimple(Case& problem) {
             if (converged) break;
         }
         if (!converged) return SolverResult::notConverged();
-        if (time.step() % writeInterval == 0 || time.finished()) write(problem, time);
+        problem.output.writeIfDue(time);
     }
     return SolverResult::completed();
 }

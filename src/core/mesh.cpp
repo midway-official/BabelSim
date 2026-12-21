@@ -350,7 +350,7 @@ MeshPartitionInfo Mesh::partitionInfo() const {
     return result;
 }
 
-void Mesh::setPartition(Index global_cells, Index layers, std::vector<Index> cell_ids,
+void Mesh::setPartition(Index global_cells, Index global_faces, Index layers, std::vector<Index> cell_ids,
                         std::vector<Index> cell_owners, std::vector<Index> cell_depths,
                         std::vector<Index> face_ids, std::vector<Index> face_owners,
                         Index local_rank) {
@@ -370,13 +370,14 @@ void Mesh::setPartition(Index global_cells, Index layers, std::vector<Index> cel
     }
     std::set<Index> seen_faces;
     for (std::size_t face = 0; face < face_ids.size(); ++face) {
-        if (face_ids[face] < 0 || face_owners[face] < 0 ||
+        if (face_ids[face] < 0 || face_ids[face]>=global_faces || face_owners[face] < 0 ||
             !seen_faces.insert(face_ids[face]).second) {
             throw std::invalid_argument("unstructured partition face metadata is invalid");
         }
     }
 
     m_storage.global_cell_count = global_cells;
+    m_storage.global_face_count = global_faces;
     m_storage.ghost_layers = layers;
     m_storage.cell_global_ids.assign(std::move(cell_ids));
     m_storage.cell_owner_ranks.assign(std::move(cell_owners));
@@ -595,7 +596,7 @@ Mesh Mesh::polyhedral(std::vector<Vec3> vertices, std::vector<PolyhedralFaceSpec
         cell_ids[static_cast<std::size_t>(cell)] = cell;
     for (Index face = 0; face < mesh.faceCount(); ++face)
         face_ids[static_cast<std::size_t>(face)] = face;
-    mesh.setPartition(cell_count, 0, std::move(cell_ids), std::move(cell_owners),
+    mesh.setPartition(cell_count, mesh.faceCount(), 0, std::move(cell_ids), std::move(cell_owners),
                       std::move(cell_depths), std::move(face_ids), std::move(face_owners), 0);
     mesh.validate();
     mesh.m_storage.least_squares_cache = std::make_shared<detail::LeastSquaresCache>();

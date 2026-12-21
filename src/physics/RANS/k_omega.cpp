@@ -59,7 +59,7 @@ public:
         omega.setBoundaryFlux(phi);
         boundTransportFields();
         updateViscosity();
-        problem.output(mut);
+        problem.output.select(mut);
     }
 
     const char* modelName() const override { return "Wilcox1988m k-omega"; }

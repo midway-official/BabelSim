@@ -13,15 +13,15 @@
 在项目根目录编译后，分别运行：
 
 ```bash
-build/babelsim-solve -case cases/cavity/benchmark-re1000-n128 -time throughput-np1
-mpirun -np 2 build/babelsim-solve -case cases/cavity/benchmark-re1000-n128 -time throughput-np2
-mpirun -np 4 build/babelsim-solve -case cases/cavity/benchmark-re1000-n128 -time throughput-np4
+build/babelsim-solve -case cases/cavity/benchmark-re1000-n128 -run throughput-np1
+mpirun -np 2 build/babelsim-solve -case cases/cavity/benchmark-re1000-n128 -run throughput-np2
+mpirun -np 4 build/babelsim-solve -case cases/cavity/benchmark-re1000-n128 -run throughput-np4
 ```
 
-输出位于 `results/<time>/rank-*`。并行输出可独立后处理：
+输出位于 `results/<run>/<time>/rank-*`。并行输出可独立后处理：
 
 ```bash
-build/babelsim-post -case cases/cavity/benchmark-re1000-n128 -time throughput-np4 -format vtk tecplot
+build/babelsim-post -case cases/cavity/benchmark-re1000-n128 -run throughput-np4 -time latest -format vtk tecplot
 ```
 
 旧局部 AMG/GMRES 数据见 `archive/docs/history/reports/re1000-n128-mpi-performance.md`；当前

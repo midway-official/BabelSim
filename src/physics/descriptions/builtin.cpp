@@ -70,9 +70,11 @@ template<class Config> ConfigurationDescription<Config> flow(const std::string& 
     std::vector<TimeMethod> methods) {
     ConfigurationDescription<Config> result;
     result.name = name;
+    result.supports_case_template = true;
     result.explanation = explanation;
     result.fields = {vector("U", "m/s", "Velocity."), scalar("p", "Pa", "Pressure."), flux(),
         scalar("muEffective", "Pa*s", "Molecular plus turbulent dynamic viscosity.", FieldRole::Output)};
+    result.fields[1].boundary_types={"fixedValue","fixedGradient","zeroGradient","symmetry"};
     auto density = number("density", "kg/m^3", "Constant fluid density.", std::nullopt, 0.0, true);
     density.template_value = 1.0;
     auto viscosity = number("dynamicViscosity", "Pa*s", "Molecular dynamic viscosity.", std::nullopt, 0.0, true);
@@ -91,15 +93,15 @@ template<class Config> ConfigurationDescription<Config> flow(const std::string& 
     return result;
 }
 void addConvergence(ConfigurationDescription<SimpleConfig>& result, double velocityRelaxation) {
-    result.bind(integer("maxIterations", 1000, 1, std::numeric_limits<int>::max(),
+    result.bind(integer("coupling.maxIterations", 1000, 1, std::numeric_limits<int>::max(),
         "Maximum SIMPLE coupling iterations (per physical step for transientSimple)."), &SimpleConfig::coupling, &SimpleCoupling::maxIterations);
-    result.bind(integer("nonOrthogonalCorrections", 1, 0, 20, "Extra pressure nonorthogonal corrections."), &SimpleConfig::coupling, &SimpleCoupling::nonOrthogonalCorrections);
-    result.bind(fraction("velocityRelaxation", velocityRelaxation, "Momentum underrelaxation."), &SimpleConfig::coupling, &SimpleCoupling::velocityRelaxation);
-    result.bind(fraction("pressureRelaxation", 0.3, "Pressure underrelaxation."), &SimpleConfig::coupling, &SimpleCoupling::pressureRelaxation);
-    result.bind(number("continuityTolerance", "1", "Normalized continuity acceptance tolerance.", 1e-8, 0.0, true, ParameterDictionary::Solution), &SimpleConfig::convergence, &ConvergenceConfig::continuity);
-    result.bind(number("velocityTolerance", "1", "Relative velocity change tolerance.", 1e-7, 0.0, true, ParameterDictionary::Solution), &SimpleConfig::convergence, &ConvergenceConfig::velocity);
-    result.bind(number("momentumTolerance", "1", "Normalized momentum residual tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &SimpleConfig::convergence, &ConvergenceConfig::momentum);
-    result.bind(number("pressureCorrectionTolerance", "1", "Normalized pressure correction residual tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &SimpleConfig::convergence, &ConvergenceConfig::pressureCorrection);
+    result.bind(integer("coupling.nonOrthogonalCorrections", 1, 0, 20, "Extra pressure nonorthogonal corrections."), &SimpleConfig::coupling, &SimpleCoupling::nonOrthogonalCorrections);
+    result.bind(fraction("coupling.velocityRelaxation", velocityRelaxation, "Momentum underrelaxation."), &SimpleConfig::coupling, &SimpleCoupling::velocityRelaxation);
+    result.bind(fraction("coupling.pressureRelaxation", 0.3, "Pressure underrelaxation."), &SimpleConfig::coupling, &SimpleCoupling::pressureRelaxation);
+    result.bind(number("convergence.continuity", "1", "Normalized continuity acceptance tolerance.", 1e-8, 0.0, true, ParameterDictionary::Solution), &SimpleConfig::convergence, &ConvergenceConfig::continuity);
+    result.bind(number("convergence.velocity", "1", "Relative velocity change tolerance.", 1e-7, 0.0, true, ParameterDictionary::Solution), &SimpleConfig::convergence, &ConvergenceConfig::velocity);
+    result.bind(number("convergence.momentum", "1", "Normalized momentum residual tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &SimpleConfig::convergence, &ConvergenceConfig::momentum);
+    result.bind(number("convergence.pressureCorrection", "1", "Normalized pressure correction residual tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &SimpleConfig::convergence, &ConvergenceConfig::pressureCorrection);
 }
 template<class Config> ConfigurationDescription<Config> turbulence(const std::string& name, const std::string& explanation) {
     ConfigurationDescription<Config> result;
@@ -108,8 +110,8 @@ template<class Config> ConfigurationDescription<Config> turbulence(const std::st
     result.fields = {vector("U", "m/s", "Velocity supplied by the flow solver."), flux(),
         scalar("muEffective", "Pa*s", "Effective dynamic viscosity.", FieldRole::Output),
         scalar("mut", "Pa*s", "Turbulent dynamic viscosity.", FieldRole::Output)};
-    result.bind(fraction("turbulenceRelaxation", 0.7, "Turbulence transport underrelaxation."), &Config::controls, &RansControls::relaxation);
-    result.bind(number("turbulenceTolerance", "1", "Model transport residual and change tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &Config::controls, &RansControls::tolerance);
+    result.bind(fraction("turbulence.relaxation", 0.7, "Turbulence transport underrelaxation."), &Config::controls, &RansControls::relaxation);
+    result.bind(number("convergence.turbulence", "1", "Model transport residual and change tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &Config::controls, &RansControls::tolerance);
     result.fields[0].initialization = FieldInitialization::Provided;
     result.fields[1].role = FieldRole::Input;
     result.fields[1].initialization = FieldInitialization::Provided;
@@ -126,8 +128,8 @@ ParameterValue saCw1(const ParameterValues& parameters) {
     return parameters.number("saCb1") / (kappa * kappa) +
         (1.0 + parameters.number("saCb2")) / parameters.number("saSigma");
 }
-ParameterValue maxCorrectors(const ParameterValues& parameters) { return parameters.integer("nCorrectors"); }
-ParameterValue initialCorrections(const ParameterValues& parameters) { return parameters.integer("nonOrthogonalCorrections"); }
+ParameterValue maxCorrectors(const ParameterValues& parameters) { return parameters.integer("coupling.nCorrectors"); }
+ParameterValue initialCorrections(const ParameterValues& parameters) { return parameters.integer("coupling.nonOrthogonalCorrections"); }
 } // namespace
 
 const ConfigurationDescription<HeatConfig>& heat() {
@@ -136,21 +138,17 @@ const ConfigurationDescription<HeatConfig>& heat() {
         result.name = "heat";
         result.explanation = "Transient heat conduction: rho*cp*dT/dt - div(k*grad(T)) = Q.";
         result.fields = {scalar("T", "K", "Temperature.")};
-        auto density = number("density", "kg/m^3", "Constant material density.", std::nullopt, 0.0, true);
-        density.template_value = 1.0;
-        auto capacity = number("heatCapacity", "J/(kg*K)", "Specific heat capacity.", std::nullopt, 0.0, true);
-        capacity.template_value = 1.0;
-        auto conductivity = number("conductivity", "W/(m*K)", "Thermal conductivity.", std::nullopt, 0.0);
-        conductivity.template_value = 0.1;
-        auto source = number("source", "W/m^3", "Volumetric heat source; integration is performed by equ::source.", std::nullopt);
-        source.template_value = 1.0;
-        result.bind(density, &HeatConfig::density);
-        result.bind(capacity, &HeatConfig::heatCapacity);
-        result.bind(conductivity, &HeatConfig::conductivity);
-        result.bind(source, &HeatConfig::source);
+        result.physics("density", &HeatConfig::density).unit("kg/m^3").positive().example(1)
+            .description("Constant material density.");
+        result.physics("heatCapacity", &HeatConfig::heatCapacity).unit("J/(kg*K)").positive().example(1)
+            .description("Specific heat capacity.");
+        result.physics("conductivity", &HeatConfig::conductivity).unit("W/(m*K)").min(0).example(0.1)
+            .description("Thermal conductivity.");
+        result.physics("source", &HeatConfig::source).unit("W/m^3").defaultValue(0).example(1)
+            .description("Volumetric heat source integrated over each cell.");
         result.equations = {{"temperature", "T", {"diffusion"}, "Nonconservative capacity derivative rho*cp*dT/dt with constant capacity."}};
         result.time_methods = {TimeMethod::Euler, TimeMethod::BDF2};
-        result.boundary_types = supportedBoundaries();
+        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
         result.limitations = {"Capacity is constant. This module does not implement d(rho*cp*T)/dt for time-varying coefficients."};
         result.supports_case_template = true;
         return result;
@@ -175,7 +173,7 @@ const ConfigurationDescription<TransportConfig>& transport() {
         result.equations = {{"transport", "C", {"convection", "diffusion"}, "Prescribed velocity; no flow coupling."}};
         result.time_methods = {TimeMethod::Euler, TimeMethod::BDF2};
         result.boundary_types = supportedBoundaries();
-        result.limitations = {"Input U remains fixed. phi is a volume flux; storage is a constant capacity.",
+        result.limitations = {"The prescribed U has fixed cell values and may use time-dependent patch values. phi is a volume flux; storage is a constant capacity.",
             "The generic tutorial uses U=0 to give the analytic source accumulation C=S*t/storage. Configure velocity and inflow/outflow boundaries together when adding convection."};
         result.supports_case_template = true;
         return result;
@@ -212,44 +210,44 @@ const ConfigurationDescription<PisoConfig>& piso() {
         result.fields.push_back(scalar("pPrime", "Pa", "Initial projection potential.", FieldRole::Work));
         result.fields.back().initialization = FieldInitialization::HomogeneousCorrection;
         result.fields.back().source_field = "p";
-        result.bind(integer("maxIterations", 1, 1, std::numeric_limits<int>::max(), "Momentum passes per physical step."), &PisoConfig::coupling, &PisoCoupling::maxIterations);
-        result.bind(integer("nCorrectors", 2, 1, 100, "Minimum pressure-velocity corrections per pass."), &PisoConfig::coupling, &PisoCoupling::correctors);
-        auto maximum = integer("maxCorrectors", 2, 1, 100, "Maximum pressure-velocity corrections per pass.");
+        result.bind(integer("coupling.maxIterations", 1, 1, std::numeric_limits<int>::max(), "Momentum passes per physical step."), &PisoConfig::coupling, &PisoCoupling::maxIterations);
+        result.bind(integer("coupling.nCorrectors", 2, 1, 100, "Minimum pressure-velocity corrections per pass."), &PisoConfig::coupling, &PisoCoupling::correctors);
+        auto maximum = integer("coupling.maxCorrectors", 2, 1, 100, "Maximum pressure-velocity corrections per pass.");
         maximum.default_value.reset(); maximum.default_factory = maxCorrectors;
-        maximum.default_explanation = "nCorrectors";
+        maximum.default_explanation = "coupling.nCorrectors";
         result.bind(maximum, &PisoConfig::coupling, &PisoCoupling::maxCorrectors);
-        result.bind(number("couplingTolerance", "1", "Optional corrected frozen momentum residual gate.",
+        result.bind(number("convergence.coupling", "1", "Optional corrected frozen momentum residual gate.",
             std::numeric_limits<double>::max(), 0.0, true, ParameterDictionary::Solution), &PisoConfig::coupling, &PisoCoupling::tolerance);
-        result.bind(integer("nonOrthogonalCorrections", 1, 0, 20, "Extra nonorthogonal pressure corrections."), &PisoConfig::coupling, &PisoCoupling::nonOrthogonalCorrections);
-        auto initial = integer("initialNonOrthogonalCorrections", 1, 0, 20, "Nonorthogonal corrections for the initial projection.");
+        result.bind(integer("coupling.nonOrthogonalCorrections", 1, 0, 20, "Extra nonorthogonal pressure corrections."), &PisoConfig::coupling, &PisoCoupling::nonOrthogonalCorrections);
+        auto initial = integer("coupling.initialNonOrthogonalCorrections", 1, 0, 20, "Nonorthogonal corrections for the initial projection.");
         initial.default_value.reset(); initial.default_factory = initialCorrections;
-        initial.default_explanation = "nonOrthogonalCorrections";
+        initial.default_explanation = "coupling.nonOrthogonalCorrections";
         result.bind(initial, &PisoConfig::coupling, &PisoCoupling::initialNonOrthogonalCorrections);
-        result.bind(fraction("velocityRelaxation", 1.0, "Momentum underrelaxation."), &PisoConfig::coupling, &PisoCoupling::velocityRelaxation);
-        result.bind(integer("initializePotentialFlow", 0, 0, 1, "Enable initial potential-flow projection."), &PisoConfig::coupling, &PisoCoupling::initializePotentialFlow);
-        result.bind(integer("consistentPressureCorrection", 0, 0, 1,
+        result.bind(fraction("coupling.velocityRelaxation", 1.0, "Momentum underrelaxation."), &PisoConfig::coupling, &PisoCoupling::velocityRelaxation);
+        result.bind(integer("coupling.initializePotentialFlow", 0, 0, 1, "Enable initial potential-flow projection."), &PisoConfig::coupling, &PisoCoupling::initializePotentialFlow);
+        result.bind(integer("coupling.consistentPressureCorrection", 0, 0, 1,
                             "Use the consistent momentum response in the pressure correction."),
                     &PisoConfig::coupling, &PisoCoupling::consistentPressureCorrection);
         auto intermediatePressure = number(
-            "intermediatePressureRelativeTolerance", "1",
+            "coupling.intermediatePressureRelativeTolerance", "1",
             "Optional relative tolerance for pressure solves before the minimum corrector count.",
             0.0, 0.0, true, ParameterDictionary::Solution);
         intermediatePressure.default_value.reset();
         result.bind(intermediatePressure, &PisoConfig::coupling,
                     &PisoCoupling::intermediatePressureRelativeTolerance);
-        result.bind(number("continuityTolerance", "1", "Normalized continuity tolerance.", 1e-8, 0.0, true, ParameterDictionary::Solution), &PisoConfig::convergence, &ConvergenceConfig::continuity);
-        result.bind(number("velocityTolerance", "1", "Relative velocity change tolerance.", 1e-7, 0.0, true, ParameterDictionary::Solution), &PisoConfig::convergence, &ConvergenceConfig::velocity);
-        result.bind(number("momentumTolerance", "1", "Normalized momentum residual tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &PisoConfig::convergence, &ConvergenceConfig::momentum);
-        result.bind(number("pressureCorrectionTolerance", "1", "Pressure residual tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &PisoConfig::convergence, &ConvergenceConfig::pressureCorrection);
-        auto coupling = word("turbulenceCoupling", "iterated", "Turbulence coupling strategy.", ParameterDictionary::Solution);
+        result.bind(number("convergence.continuity", "1", "Normalized continuity tolerance.", 1e-8, 0.0, true, ParameterDictionary::Solution), &PisoConfig::convergence, &ConvergenceConfig::continuity);
+        result.bind(number("convergence.velocity", "1", "Relative velocity change tolerance.", 1e-7, 0.0, true, ParameterDictionary::Solution), &PisoConfig::convergence, &ConvergenceConfig::velocity);
+        result.bind(number("convergence.momentum", "1", "Normalized momentum residual tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &PisoConfig::convergence, &ConvergenceConfig::momentum);
+        result.bind(number("convergence.pressureCorrection", "1", "Pressure residual tolerance.", 1e-6, 0.0, true, ParameterDictionary::Solution), &PisoConfig::convergence, &ConvergenceConfig::pressureCorrection);
+        auto coupling = word("turbulence.coupling", "iterated", "Turbulence coupling strategy.", ParameterDictionary::Solution);
         coupling.choices = {"iterated", "segregated"}; result.bind(coupling, &PisoConfig::turbulence, &TurbulenceCoupling::mode);
-        result.bind(integer("turbulenceMaxIterations", 1000, 1, std::numeric_limits<int>::max(), "Maximum turbulence Picard corrections."), &PisoConfig::turbulence, &TurbulenceCoupling::maxIterations);
-        auto corrections = integer("turbulenceCorrectors", 1, 1, std::numeric_limits<int>::max(), "Model/flow-dependent correction count; host solver computes the effective default.");
+        result.bind(integer("turbulence.maxIterations", 1000, 1, std::numeric_limits<int>::max(), "Maximum turbulence Picard corrections."), &PisoConfig::turbulence, &TurbulenceCoupling::maxIterations);
+        auto corrections = integer("turbulence.correctors", 1, 1, std::numeric_limits<int>::max(), "Model/flow-dependent correction count; host solver computes the effective default.");
         corrections.default_value.reset(); result.bind(corrections, &PisoConfig::turbulence, &TurbulenceCoupling::correctors);
         result.parameter_constraints = {
-            {ParameterDictionary::Solution, "maxCorrectors", ParameterRelation::GreaterEqual, "nCorrectors", "The maximum must cover the minimum correction count."},
-            {ParameterDictionary::Solution, "turbulenceCorrectors", ParameterRelation::LessEqual, "turbulenceMaxIterations", "Turbulence corrections cannot exceed their limit."}};
-        result.limitations.push_back("Segregated turbulence requires maxIterations=1, turbulenceRelaxation=1 when a model is active, and one transport correction; these conditional rules remain checked by the host algorithm.");
+            {ParameterDictionary::Solution, "coupling.maxCorrectors", ParameterRelation::GreaterEqual, "coupling.nCorrectors", "The maximum must cover the minimum correction count."},
+            {ParameterDictionary::Solution, "turbulence.correctors", ParameterRelation::LessEqual, "turbulence.maxIterations", "Turbulence corrections cannot exceed their limit."}};
+        result.limitations.push_back("Segregated turbulence requires coupling.maxIterations=1, turbulence.relaxation=1 when a model is active, and one transport correction; these conditional rules remain checked by the host algorithm.");
         return result;
     }();
     return description;
@@ -259,6 +257,7 @@ const ConfigurationDescription<SAConfig>& spalartAllmaras() {
         auto result = turbulence<SAConfig>("SA", "Positive-variable Spalart-Allmaras with ft2 and supplied geometric wall distance.");
         result.fields.push_back(scalar("nuTilda", "m^2/s", "SA working variable."));
         result.fields.push_back(scalar("wallDistance", "m", "Distance to the nearest wall."));
+        result.fields.back().boundary_types={"fixedValue","fixedGradient","zeroGradient","symmetry"};
         result.bind(number("saNuTildaMin", "m^2/s", "Positive lower bound for nuTilda.", 1e-14, 0.0, true), &SAConfig::nuTildaMin);
         result.bind(number("saWallDistanceMin", "m", "Positive lower bound for wall distance.", 1e-12, 0.0, true), &SAConfig::wallDistanceMin);
         result.bind(number("saCb1", "1", "SA cb1 constant.", 0.1355, 0.0, true), &SAConfig::cb1);

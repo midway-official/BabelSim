@@ -73,21 +73,33 @@ def prepare(base, name, mode, ghost=3):
             f'equation.pressureCorrection.gradient {gradient}\n'
             f'equation.pressureCorrection.convection {convection}\n'
             f'equation.pressureCorrection.diffusion {diffusion}\n')
-        (target/'numerics/solution.bs').write_text('maxIterations 8000\nnonOrthogonalCorrections 2\nvelocityRelaxation 0.5\npressureRelaxation 0.3\ncontinuityTolerance 1e-9\nvelocityTolerance 1e-8\npressureCorrectionTolerance 1e-8\nmomentumTolerance 1e-8\nequation.momentum.kspType bcgs\nequation.momentum.pcType bjacobi\nequation.momentum.absoluteTolerance 1e-15\nequation.momentum.relativeTolerance 1e-10\nequation.momentum.maxIterations 2000\nequation.pressureCorrection.kspType cg\nequation.pressureCorrection.pcType hypre\nequation.pressureCorrection.absoluteTolerance 1e-15\nequation.pressureCorrection.relativeTolerance 1e-10\nequation.pressureCorrection.maxIterations 2000\n')
+        (target/'numerics/solution.bs').write_text('coupling.maxIterations 8000\ncoupling.nonOrthogonalCorrections 2\ncoupling.velocityRelaxation 0.5\ncoupling.pressureRelaxation 0.3\nconvergence.continuity 1e-9\nconvergence.velocity 1e-8\nconvergence.pressureCorrection 1e-8\nconvergence.momentum 1e-8\nlinearSolver.momentum.method bicgstab\nlinearSolver.momentum.preconditioner blockJacobi\nlinearSolver.momentum.absoluteTol 1e-15\nlinearSolver.momentum.relativeTol 1e-10\nlinearSolver.momentum.maxIterations 2000\nlinearSolver.pressureCorrection.method cg\nlinearSolver.pressureCorrection.preconditioner hypre\nlinearSolver.pressureCorrection.absoluteTol 1e-15\nlinearSolver.pressureCorrection.relativeTol 1e-10\nlinearSolver.pressureCorrection.maxIterations 2000\n')
     if mode!='steady':
         methods=target/'numerics/methods.bs'
         methods.write_text(methods.read_text().replace('time steady','time '+mode))
         (target/'control.bs').write_text('startTime 0\nendTime 0.05\ndeltaT 0.01\n')
         # Stricter inner/outer accuracy for comparing transient pressure at every step.
         solution=target/'numerics/solution.bs'
-        s=solution.read_text()
-        for key,value in [('maxIterations','8000'),('velocityTolerance','1e-8'),('pressureCorrectionTolerance','1e-8'),('momentumTolerance','1e-8')]:
-            s=re.sub(r'^'+key+r' .+$',key+' '+value,s,flags=re.M) if re.search(r'^'+key+r' ',s,re.M) else s+'\n'+key+' '+value+'\n'
-        for equation, ksp_type, pc_type in [('momentum','bcgs','bjacobi'), ('pressureCorrection','cg','hypre')]:
-            for key, value in [('kspType',ksp_type),('pcType',pc_type),('absoluteTolerance','1e-15'),('relativeTolerance','1e-10'),('maxIterations','2000')]:
-                s=re.sub(r'^equation\.'+equation+r'\.'+key+r' .+$', 'equation.'+equation+'.'+key+' '+value, s, flags=re.M)
+        # Edit both generated dotted profiles and the block profiles in production cases.
+        prefix = ""
+        lines = []
+        for line in solution.read_text().splitlines():
+            if line.endswith("{"):
+                prefix = ".".join(line[:-1].split()) + "."
+            elif line.strip() == "}":
+                prefix = ""
+            elif line.strip():
+                lines.append(prefix + line.strip())
+        options = dict(line.split() for line in lines)
+        options.update({"coupling.maxIterations": "8000", "convergence.velocity": "1e-8",
+                        "convergence.pressureCorrection": "1e-8", "convergence.momentum": "1e-8"})
+        for equation, method, pc in [("momentum","bicgstab","blockJacobi"), ("pressureCorrection","cg","hypre")]:
+            for key, value in [("method",method),("preconditioner",pc),("absoluteTol","1e-15"),
+                               ("relativeTol","1e-10"),("maxIterations","2000")]:
+                options[f"linearSolver.{equation}.{key}"] = value
+        s = "".join(f"{key} {value}\n" for key, value in options.items())
         solution.write_text(s)
-    (target/'output.bs').write_text('directory results\ntimeName final\nwriteInterval 1\n')
+    (target/'output.bs').write_text('directory results\nrun final\nwriteInterval 1\n')
     mesh=next((target/'mesh').glob('*.mesh'))
     mesh_text = mesh.read_text()
     if 'BABELSIM_MESH 3' not in mesh_text.splitlines()[:1]:
@@ -169,7 +181,7 @@ def main():
             reference={}
             for ranks in (1,2,4):
                 label=f'np{ranks}'
-                command=['mpirun','-np',str(ranks),str(solver),'-case',str(case),'-time',label]
+                command=['mpirun','-np',str(ranks),str(solver),'-case',str(case),'-run',label]
                 begin=time.monotonic()
                 result=subprocess.run(command,cwd=ROOT,env=dict(os.environ,TMPDIR='/tmp'),text=True,
                                       stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=600)

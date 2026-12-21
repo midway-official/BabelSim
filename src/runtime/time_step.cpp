@@ -1,5 +1,5 @@
 #include "babelsim/time_step.h"
-#include "babelsim/case.h"
+#include "case_state.h"
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -11,12 +11,30 @@ TimeStepper::TimeStepper(Case& problem)
     : case_(&problem), options_(problem.read.timeControl()), value_(options_.start_time),
       dt_(options_.delta_t) {
     options_.validate();
+    const auto& state=problem.m_implementation->restart;
+    origin_=options_.start_time;
+    if (state.step) {
+        step_=state.step;
+        dt_=state.dt;
+        origin_=state.origin;
+        variable_steps_=state.variable || state.default_dt!=options_.delta_t;
+    }
 }
+time::Clock::Clock(Case& problem):TimeStepper(problem) {
+    auto& clock=problem.m_implementation->clock;
+    if (clock) throw std::logic_error("a Case already has a managed time stepper");
+    clock=this;
+}
+time::Clock::~Clock() { owner().m_implementation->clock=nullptr; }
 TimeStepper time::makeStepper(Case& problem) {
     return TimeStepper(problem);
 }
 const Mesh& TimeStepper::mesh() const {
     return case_->mesh();
+}
+time::HistoryGroup* TimeStepper::managedHistories() const {
+    auto* clock=case_->m_implementation->clock;
+    return clock==this?&clock->histories():nullptr;
 }
 void TimeStepper::advance() {
     advanceImpl(options_.delta_t, false);
@@ -26,6 +44,9 @@ void TimeStepper::advance(double requestedDt) {
 }
 void TimeStepper::advanceImpl(double requestedDt, bool explicitStep) {
     auto& time = *this;
+    auto* managed=case_->m_implementation->clock;
+    if (managed && managed!=this) throw std::logic_error("use the managed time stepper for this case");
+    if (managed) managed->histories().validate();
     if (time.attempt_active_)
         throw std::logic_error("resolve the pending step before advancing the clock");
     if (!(requestedDt > 0) || !std::isfinite(requestedDt))
@@ -39,7 +60,7 @@ void TimeStepper::advanceImpl(double requestedDt, bool explicitStep) {
     double next =
         variable
             ? static_cast<double>(static_cast<long double>(time.value_) + requestedDt)
-            : static_cast<double>(static_cast<long double>(time.options_.start_time) +
+            : static_cast<double>(static_cast<long double>(time.origin_) +
                                   static_cast<long double>(time.step_ + 1) * time.options_.delta_t);
     if (next >= time.options_.end_time - tolerance)
         next = time.options_.end_time;
@@ -51,17 +72,7 @@ void TimeStepper::advanceImpl(double requestedDt, bool explicitStep) {
     time.dt_ = dt;
     time.variable_steps_ = variable;
     ++time.step_;
-}
-void write(Case& problem, const TimeStepper& time) {
-    if (&problem != &time.owner())
-        throw std::invalid_argument("time service belongs to another case");
-    problem.setTime(time.value(), time.step(), time.dt());
-    problem.write();
-}
-
-TimeOptions readTimeControl(const Case& problem) {
-    const auto& c = problem.read.timeControl();
-    return {c.start_time, c.end_time, c.delta_t};
+    if (managed && !managed->histories().empty()) managed->histories().save(*this);
 }
 } // namespace babelsim
 
@@ -71,13 +82,15 @@ Step::Step(TimeStepper& clock, HistoryGroup& histories, double requestedDt)
       step_(clock.step_), variable_(clock.variable_steps_) {
     if (clock.attempt_active_ || histories.active_)
         throw std::logic_error("cannot nest pending physical steps");
+    if (clock.managedHistories() && clock.managedHistories()!=&histories)
+        throw std::logic_error("use the managed histories with this clock");
     snapshot_ = histories.checkpoint();
     try {
         if (requestedDt == 0)
             clock.advance();
         else
             clock.advance(requestedDt);
-        histories.save(clock);
+        if (!clock.managedHistories()) histories.save(clock);
     } catch (...) {
         histories.restore(snapshot_);
         if (clock.step_ != step_)

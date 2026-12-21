@@ -16,7 +16,7 @@ Field<T>& Case::Implementation::field(const std::string& name, FieldLocation loc
     io::requireName(name);
     const bool from_file = source == FieldSource::File;
     if (auto* record = find(name)) {
-        auto* value = std::get_if<std::unique_ptr<Field<T>>>(&record->value);
+        auto* value = std::get_if<std::shared_ptr<Field<T>>>(&record->value);
         if (!value || record->location() != location)
             throw std::invalid_argument("field name reused with another type/location: " + name);
         if (!from_file)
@@ -30,11 +30,18 @@ Field<T>& Case::Implementation::field(const std::string& name, FieldLocation loc
         return **value;
     }
     requireInitialization();
-    auto value = std::make_unique<Field<T>>(mesh, location, name, initial);
+    std::shared_ptr<Field<T>> value;
+    if (location == FieldLocation::Cell)
+        value = std::make_shared<LocatedField<T,FieldLocation::Cell>>(mesh, name, initial);
+    else
+        value = std::make_shared<LocatedField<T,FieldLocation::Face>>(mesh, name, initial);
     if (from_file)
         readFieldFile(definition.fields_directory / (name + ".field"), *value);
+    if (restart.frame && (definition.restart.checkpoint ||
+        (definition.restart.fields.empty()?from_file:listed(definition.restart.fields,name))))
+        restart.frame->restore(*value);
+    value->setBoundaryTime(run_time.time());
     const bool selected =
-        location == FieldLocation::Cell &&
         ((from_file && output.write_fields.empty()) || listed(output.write_fields, name)) &&
         !listed(output.exclude_fields, name);
     auto& result = *value;
@@ -47,7 +54,7 @@ Field<T>& Case::Implementation::existing(const std::string& name, FieldLocation 
     io::requireName(name);
     auto* record = find(name);
     if (record && record->location() == location) {
-        if (auto* value = std::get_if<std::unique_ptr<Field<T>>>(&record->value))
+        if (auto* value = std::get_if<std::shared_ptr<Field<T>>>(&record->value))
             return **value;
     }
     throw std::logic_error("field " + name +
@@ -120,23 +127,42 @@ ScalarField& Case::Create::homogeneousCorrection(const ScalarField& original,
 
 void Case::selectOutput(const std::string& name, const void* field, bool enabled) {
     auto* record = m_implementation->find(name);
-    if (!record || record->location() != FieldLocation::Cell ||
+    if (!record ||
         !std::visit([&](const auto& f) { return f.get() == field; }, record->value))
-        throw std::invalid_argument("output selection requires a Case-owned cell field");
-    record->output = enabled;
+        throw std::invalid_argument("output selection requires a Case-owned field");
+    const auto& control = m_implementation->output;
+    record->output = !Implementation::listed(control.exclude_fields,name) &&
+        (control.write_fields.empty() ? enabled : Implementation::listed(control.write_fields,name));
+}
+
+void Case::Implementation::validateOutputFields() {
+    for (const auto& name:output.write_fields) {
+        const auto* f=find(name);
+        if (!f) throw std::invalid_argument("unknown output field: "+name);
+        if ((listed(output.cell_fields,name) && f->location()!=FieldLocation::Cell) ||
+            (listed(output.face_fields,name) && f->location()!=FieldLocation::Face))
+            throw std::invalid_argument("wrong output location for "+name);
+    }
+    for (const auto& name:output.exclude_fields)
+        if (!find(name)) throw std::invalid_argument("unknown excluded field: "+name);
+    for (const auto& name:output.boundary_fields)
+        if (!find(name) || listed(output.exclude_fields,name))
+            throw std::invalid_argument("unknown or excluded boundary field: "+name);
+    io::validateObservations(mesh, output, allFields());
+    for (const auto& monitor:output.monitors)
+        if (monitor.type=="residual" && !metrics.count(monitor.field))
+            throw std::invalid_argument("no residual registered for "+monitor.field);
+    if (output.checkpoint_interval && run_time.methods().time==TimeMethod::Steady)
+        throw std::invalid_argument("checkpointInterval requires a transient solver");
+}
+
+io::OutputFields Case::Implementation::allFields() const {
+    io::OutputFields result;
+    for (const auto& f:fields) std::visit([&](const auto& ptr){result.add(*ptr);},f.value);
+    return result;
 }
 
 io::OutputFields Case::Implementation::selectedFields() {
-    const auto requireCells = [&](const auto& names, const char* option) {
-        for (const auto& name : names) {
-            auto* record = find(name);
-            if (!record || record->location() != FieldLocation::Cell)
-                throw std::invalid_argument(std::string("output ") + option +
-                                            " requires an available cell field: " + name);
-        }
-    };
-    requireCells(output.write_fields, "writeFields");
-    requireCells(output.exclude_fields, "excludeFields");
     io::OutputFields selected;
     for (const auto& record : fields)
         if (record.output)

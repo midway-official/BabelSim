@@ -14,6 +14,6 @@ assert "heat" in listing and "piso" in listing, listing
 with tempfile.TemporaryDirectory(prefix="babelsim-recording-") as directory:
     case = Path(directory) / "heat"
     shutil.copytree(root / "cases/heat", case, ignore=shutil.ignore_patterns("results", "post"))
-    subprocess.run([solver, "-case", case, "-time", "recording"], check=True, timeout=60)
+    subprocess.run([solver, "-case", case, "-run", "recording"], check=True, timeout=60)
     assert list((case / "results/recording").rglob("T.csv"))
 print("recording_cli_test: linked and ran production CLI without PETSc")

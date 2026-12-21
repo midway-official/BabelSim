@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <variant>
 
 namespace babelsim::time {
 // Explicit time levels. Only save() advances history, once per physical timestep.
@@ -21,7 +22,9 @@ public:
         if(!(dt>0) || !std::isfinite(dt)) throw std::invalid_argument("history requires positive finite dt");
         if (&field.mesh() != &previous_.mesh() || field.location() != previous_.location())
             throw std::invalid_argument("history requires its original mesh and location");
-        older_=previous_; previous_=field;
+        older_.restoreSnapshot(previous_);
+        previous_.restoreSnapshot(field);
+        if(field.hasBoundarySources()) previous_.setBoundaryTime(field.boundaryTime()-dt);
         previous_dt_=dt_; dt_=dt; ++saved_;
     }
     const Field<T>& previous() const {return previous_;}
@@ -52,7 +55,10 @@ class HistoryGroup {
             return levels==other.levels && dt==other.dt && previousDt==other.previousDt;
         }
     };
+    using Level = std::variant<ScalarField*,VectorField*,TensorField*>;
     struct Entry {
+        Level previous,older;
+        void (*restoreMetadata)(Entry&,int,double,double);
         void* field;
         void* history;
         const int* levels;
@@ -63,6 +69,7 @@ class HistoryGroup {
         std::function<std::function<void()>()> checkpoint;
     };
 public:
+    bool empty() const { return entries_.empty(); }
     HistoryGroup() = default;
     HistoryGroup(const HistoryGroup&) = delete;
     HistoryGroup& operator=(const HistoryGroup&) = delete;
@@ -94,6 +101,11 @@ public:
             throw std::invalid_argument("cannot group histories at different time levels");
         Entry entry;
         entry.field=&field; entry.history=&history;
+        entry.previous=&history.previous_; entry.older=&history.older_;
+        entry.restoreMetadata=[](Entry& item,int levels,double dt,double previous) {
+            auto& h=*static_cast<History<T>*>(item.history);
+            h.saved_=levels; h.dt_=dt; h.previous_dt_=previous;
+        };
         // Metadata is read directly in the per-step checks. Type erasure needs
         // only one callback for the actual heterogeneous history save.
         entry.levels=&history.saved_; entry.dt=&history.dt_; entry.previousDt=&history.previous_dt_;
@@ -218,5 +230,7 @@ private:
     int lastStep_=0;
     bool sealed_=false, active_=false;
     friend class Step;
+    friend class ::babelsim::Case;
+    friend struct HistoryAccess;
 };
 }

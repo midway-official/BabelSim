@@ -30,13 +30,12 @@ with tempfile.TemporaryDirectory(prefix='babelsim-piso-coupling-') as temporary:
     path = baseline/'case.bs'
     path.write_text(path.read_text().replace('solver simple', 'solver piso') + '\nghostLayers 3\n')
     (baseline/'control.bs').write_text('startTime 0\nendTime 0.01\ndeltaT 0.01\n')
-    (baseline/'output.bs').write_text('directory results\ntimeName final\nwriteInterval 1\n')
+    (baseline/'output.bs').write_text('directory results\nrun final\nwriteInterval 1\n')
     path = baseline/'numerics/methods.bs'
     path.write_text(path.read_text().replace('time steady', 'time bdf2'))
     path = baseline/'numerics/solution.bs'
-    settings = '\n'.join(line for line in path.read_text().splitlines()
-                         if not line.startswith(('maxIterations ', 'velocityRelaxation ', 'pressureRelaxation ')))
-    settings += '\nmaxIterations 1\nvelocityRelaxation 1\nnCorrectors 1\n'
+    settings = re.sub(r"(?ms)^coupling \{.*?^\}", "", path.read_text())
+    settings += '\ncoupling.maxIterations 1\ncoupling.velocityRelaxation 1\ncoupling.nCorrectors 1\n'
     path.write_text(settings)
     process, row = invoke(baseline, 1)
     assert process.returncode == 0, process.stdout + process.stderr
@@ -48,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix='babelsim-piso-coupling-') as temporary:
             case = root/f'np{ranks}-adaptive{adaptive}'
             shutil.copytree(baseline, case, ignore=shutil.ignore_patterns('results'))
             (case/'numerics/solution.bs').write_text(settings +
-                f'couplingTolerance {tolerance:.17g}\nmaxCorrectors {30 if adaptive else 1}\n')
+                f'convergence.coupling {tolerance:.17g}\ncoupling.maxCorrectors {30 if adaptive else 1}\n')
             process, row = invoke(case, ranks)
             if not adaptive:
                 assert process.returncode == 2, process.stdout + process.stderr
@@ -70,12 +69,12 @@ with tempfile.TemporaryDirectory(prefix='babelsim-piso-coupling-') as temporary:
                     assert data.keys() == reference.keys()
                     assert max(abs(a-b) for i in data for a,b in zip(data[i], reference[i])) < 1e-7
 
-    for option, value in (('consistentPressureCorrection', '1'),
-                          ('intermediatePressureRelativeTolerance', '1e-5')):
+    for option, value in (('coupling.consistentPressureCorrection', '1'),
+                          ('coupling.intermediatePressureRelativeTolerance', '1e-5')):
         case = root / option
         shutil.copytree(baseline, case, ignore=shutil.ignore_patterns('results'))
         (case/'numerics/solution.bs').write_text(
-            settings.replace('nCorrectors 1', 'nCorrectors 2') + f'{option} {value}\n')
+            settings.replace('coupling.nCorrectors 1', 'coupling.nCorrectors 2') + f'{option} {value}\n')
         process, row = invoke(case, 2)
         assert process.returncode == 0, process.stdout + process.stderr
         assert row['converged'] == 'true' and row['linear'] == 'ok', row

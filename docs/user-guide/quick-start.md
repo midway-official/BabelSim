@@ -12,20 +12,13 @@
 python3 docs/examples/create_case.py --template heat --output work/heat
 ```
 
-脚本生成网格、完整字典和初始场，不依赖原有结果。若目录已存在，脚本拒绝覆盖；需要重复教程时使用新的输出目录。生成的 `work/heat/case.bs` 为：
+脚本生成网格、参数、数值设置和初始场，不依赖原有结果。若目录已存在，脚本拒绝覆盖；需要重复教程时使用新的输出目录。标准目录约定下，生成的 `work/heat/case.bs` 只有一行：
 
 ```text
 solver heat
-mesh mesh/domain.mesh
-fields fields/initial
-physics physics/model.bs
-methods numerics/methods.bs
-solution numerics/solution.bs
-control control.bs
-output output.bs
 ```
 
-主文件只负责选择求解器及各输入路径。`physics/model.bs` 为：
+框架从标准目录读取 `mesh/domain.mesh`、`fields/initial/`、`physics/model.bs`、`numerics/methods.bs`、`numerics/solution.bs`、`control.bs` 和 `output.bs`。存在多个候选网格或物性字典时，需在 `case.bs` 中显式指定路径。`physics/model.bs` 为：
 
 ```text
 density 1
@@ -47,10 +40,10 @@ deltaT 0.01
 ## 2. 调用求解器
 
 ```bash
-build/babelsim-solve -case work/heat -time serial
+build/babelsim-solve -case work/heat -run serial
 ```
 
-`-case` 指向包含 `case.bs` 的目录；`solver heat` 选择实际求解算法；`-time serial` 设置本次结果名称。它不会改变物理起始时间，也不会加载名为 serial 的重启场。
+`-case` 指向包含 `case.bs` 的目录。`solver heat` 选择求解算法，`-run serial` 设置本次结果目录名。运行名不会改变物理起始时间或选择重启时刻。
 
 成功时输出 5 条以 `heat time=` 开头的诊断记录，进程退出码为 0。在终端可以紧接着执行 `echo $?` 检查退出码。不同机器的残差末位可能不同，不应将某个完整日志字符串作为数值标准。
 
@@ -74,7 +67,7 @@ work/heat/results/serial/
 ## 4. 导出时间序列
 
 ```bash
-build/babelsim-post -case work/heat -time serial/all -format vtk
+build/babelsim-post -case work/heat -run serial -time all -format vtk
 ```
 
 在 ParaView 中打开 `work/heat/post/serial/series.pvd`，选择温度字段 `T` 并播放时间序列。导出程序使用实际网格连接，而非仅将 CSV 转成点云。没有安装 ParaView 也可以先检查 `.vtu` 和 `.pvd` 已生成，或直接用 CSV 做定量分析。
@@ -82,7 +75,7 @@ build/babelsim-post -case work/heat -time serial/all -format vtk
 只导出最后时刻和 Tecplot 文件：
 
 ```bash
-build/babelsim-post -case work/heat -time serial/latest -format vtk tecplot
+build/babelsim-post -case work/heat -run serial -time latest -format vtk tecplot
 ```
 
 对应输出 `work/heat/post/serial/0.05.vtu` 和 `0.05.dat`。本教程采用八顶点六面体，适合当前 Tecplot FEBRICK 导出。
@@ -90,7 +83,7 @@ build/babelsim-post -case work/heat -time serial/latest -format vtk tecplot
 ## 5. 使用两个 MPI 进程
 
 ```bash
-mpirun -np 2 build/babelsim-solve -case work/heat -time mpi2
+mpirun -np 2 build/babelsim-solve -case work/heat -run mpi2
 python3 tools/compare_parallel_results.py \
   work/heat/results/serial/0.05 work/heat/results/mpi2/0.05 \
   --atol 1e-8 --rtol 1e-8
@@ -103,7 +96,7 @@ MPI 结果分为 `rank-0000/`、`rank-0001/`，每个全局单元只由拥有它
 将 `physics/model.bs` 中的 `conductivity` 改为 `0.2`，然后用新运行名保存：
 
 ```bash
-build/babelsim-solve -case work/heat -time higherConductivity
+build/babelsim-solve -case work/heat -run higherConductivity
 ```
 
 保留参数修改记录，再比较 `serial/0.05` 和 `higherConductivity/0.05`。运行名本身不保存旧字典；正式工作应为不同设置复制独立输入目录或使用版本管理。

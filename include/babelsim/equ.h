@@ -25,6 +25,25 @@ public:
     Equation(const Equation&) = delete;
     Equation& operator=(const Equation&) = delete;
     void reset(); // retain allocation and unknown binding, remove all terms
+    void ddt(double capacity, const time::History<T>&);
+    void ddt(const ScalarField& capacity, const time::History<T>&);
+    void conservativeDdt(const ScalarField& rho, const time::History<double>&, const time::History<T>&);
+    void convection(const ScalarField& phi, double scale=1, const std::string& term="convection");
+    // Add -div(k grad(x)) to the left hand side.
+    void diffusion(double k, const std::string& term="diffusion");
+    void diffusion(const ScalarField& k, const std::string& term="diffusion");
+    // Symmetric positive definite conductivity for a scalar unknown.
+    template<class K, std::enable_if_t<std::is_same_v<T,double> &&
+             (std::is_same_v<K,Tensor3> || std::is_base_of_v<TensorField,K>),int> = 0>
+    void diffusion(const K& k, const std::string& term="diffusion");
+    void reaction(double coefficient);
+    void reaction(const ScalarField& coefficient, double scale=1);
+    void source(T value);
+    void source(const Field<T>& value, double scale=1);
+    void addIntegratedRhs(const Field<T>& value);
+    void addIntegratedDiagonal(const ScalarField& coefficient);
+    SolveResult solve() const;
+    SolveResult solve(const LinearSolverConfig&) const;
     Equation copy() const; // independent assembled coefficients, same unknown
     ScalarField diagonal() const; // integrated aP
     Field<T> rhs() const; // integrated b
@@ -58,9 +77,20 @@ template<class T> void laplacian(Equation<T>&, double coefficient, double multip
     const std::string& term = {}, const OperatorOptions& options = {});
 template<class T> void laplacian(Equation<T>&, const ScalarField& coefficient, double multiplier,
     const std::string& term = {}, const OperatorOptions& options = {});
+void laplacian(Equation<double>&, const Tensor3&, double multiplier,
+    const std::string& term = {}, const OperatorOptions& options = {});
+void laplacian(Equation<double>&, const TensorField&, double multiplier,
+    const std::string& term = {}, const OperatorOptions& options = {});
+template<class T>
+template<class K, std::enable_if_t<std::is_same_v<T,double> &&
+    (std::is_same_v<K,Tensor3> || std::is_base_of_v<TensorField,K>),int>>
+void Equation<T>::diffusion(const K& k, const std::string& term) {
+    equ::laplacian(*this,k,-1,term);
+}
 template<class T> void reaction(Equation<T>&, double coefficient);
 template<class T> void reaction(Equation<T>&, const ScalarField& coefficient, double scale = 1.0);
 template<class T> void source(Equation<T>&, T value);
+inline void source(Equation<double>& equation, double value) { source<double>(equation,value); }
 template<class T> void source(Equation<T>&, const Field<T>& value, double scale = 1.0);
 
 // Nonconservative capacity*d(x)/dt. BDF2 requires two explicit histories;
@@ -95,6 +125,23 @@ template<class T> SolveResult solve(const Equation<T>&, Field<T>&, const LinearS
 // prevent a second target argument from accidentally disagreeing with it.
 template<class T> SolveResult solve(const Equation<T>&);
 template<class T> SolveResult solve(const Equation<T>&, const LinearSolverConfig&);
+
+// Conservative density transport uses rho at each corresponding time level.
+template<class T> void conservativeDdt(Equation<T>&,const ScalarField&,const time::History<double>&,const time::History<T>&);
+template<class T> void Equation<T>::ddt(double c,const time::History<T>& h) { equ::ddt(*this,c,h); }
+template<class T> void Equation<T>::ddt(const ScalarField& c,const time::History<T>& h) { equ::ddt(*this,c,h); }
+template<class T> void Equation<T>::conservativeDdt(const ScalarField& c,const time::History<double>& r,const time::History<T>& h) { equ::conservativeDdt(*this,c,r,h); }
+template<class T> void Equation<T>::convection(const ScalarField& phi,double scale,const std::string& term) { equ::div(*this,phi,scale,term); }
+template<class T> void Equation<T>::diffusion(double k,const std::string& term) { equ::laplacian(*this,k,-1,term); }
+template<class T> void Equation<T>::diffusion(const ScalarField& k,const std::string& term) { equ::laplacian(*this,k,-1,term); }
+template<class T> void Equation<T>::reaction(double c) { equ::reaction(*this,c); }
+template<class T> void Equation<T>::reaction(const ScalarField& c,double scale) { equ::reaction(*this,c,scale); }
+template<class T> void Equation<T>::source(T value) { equ::source(*this,value); }
+template<class T> void Equation<T>::source(const Field<T>& f,double scale) { equ::source(*this,f,scale); }
+template<class T> void Equation<T>::addIntegratedRhs(const Field<T>& f) { equ::addRhs(*this,f); }
+template<class T> void Equation<T>::addIntegratedDiagonal(const ScalarField& f) { equ::addDiagonal(*this,f); }
+template<class T> SolveResult Equation<T>::solve() const { return equ::solve(*this); }
+template<class T> SolveResult Equation<T>::solve(const LinearSolverConfig& config) const { return equ::solve(*this,config); }
 
 extern template class Equation<double>;
 extern template class Equation<Vec3>;

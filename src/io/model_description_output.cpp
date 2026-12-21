@@ -62,8 +62,20 @@ std::string valueText(const ParameterValue& value, bool json) {
         text << *integer;
     else if (const auto* boolean = std::get_if<bool>(&value))
         text << (*boolean ? "true" : "false");
-    else
-        text << (json ? quote(std::get<std::string>(value)) : std::get<std::string>(value));
+    else if (const auto* word=std::get_if<std::string>(&value))
+        text << (json ? quote(*word) : *word);
+    else if (const auto* table=std::get_if<NumericTable>(&value))
+        text << (json ? quote(table->path().string()) : table->path().string());
+    else {
+        std::vector<double> a;
+        if (const auto* v=std::get_if<Vec3>(&value)) a={v->x,v->y,v->z};
+        else if (const auto* t=std::get_if<Tensor3>(&value)) {
+            for (auto row:t->rows) a.insert(a.end(),{row.x,row.y,row.z});
+        } else a=std::get<std::vector<double>>(value);
+        text<<(json?"[":"(");
+        for (size_t i=0;i<a.size();++i) text<<(i?(json?",":" "):"")<<a[i];
+        text<<(json?"]":")");
+    }
     return text.str();
 }
 void jsonStrings(std::ostream& output, const std::vector<std::string>& values) {
@@ -132,6 +144,10 @@ std::string moduleMarkdown(const ModuleDescription& description) {
     output << ".\n\nBoundary capabilities: ";
     for (std::size_t i = 0; i < description.boundary_types.size(); ++i)
         output << (i ? ", " : "") << description.boundary_types[i];
+    for (const auto& field:description.fields) if (!field.boundary_types.empty()) {
+        output<<"\n\nAllowed on "<<field.name<<" only within this list";
+        for (const auto& type:field.boundary_types) output<<" "<<type;
+    }
     output << ".\n";
     if (!description.compatible_solvers.empty()) {
         output << "\nCompatible solvers: ";
@@ -167,9 +183,18 @@ std::string moduleJson(const ModuleDescription& description) {
             if (parameter.dictionary != dictionary)
                 continue;
             output << (first ? "\n" : ",\n") << "      " << quote(parameter.name)
-                   << ": {\"type\": " << quote(typeName(parameter.type))
+                   << ": {\"type\": " << quote(parameter.type == ParameterType::Table ? "string" :
+                        parameter.type==ParameterType::Vector || parameter.type==ParameterType::Tensor ?
+                            "array" : typeName(parameter.type))
                    << ", \"description\": " << quote(parameter.explanation)
                    << ", \"x-unit\": " << quote(parameter.unit);
+            if (parameter.type==ParameterType::Vector || parameter.type==ParameterType::Tensor ||
+                parameter.type==ParameterType::Array) {
+                output<<", \"items\": {\"type\":\"number\"}";
+                int count=parameter.type==ParameterType::Vector ? 3 : parameter.type==ParameterType::Tensor ? 9 : 0;
+                output<<", \"minItems\": "<<(count ? count : 1);
+                if (count) output<<", \"maxItems\": "<<count;
+            }
             first = false;
             if (parameter.required)
                 required.push_back(parameter.name);
@@ -220,7 +245,11 @@ std::string moduleJson(const ModuleDescription& description) {
                << ", \"sourceField\": " << quote(field.source_field)
                << ", \"unit\": " << quote(field.unit)
                << ", \"tutorialValue\": " << quote(field.template_value)
-               << ", \"description\": " << quote(field.explanation) << '}';
+               << ", \"description\": " << quote(field.explanation) << ", \"boundaryTypes\": ";
+        if (field.initialization==FieldInitialization::File)
+            jsonStrings(output,field.boundary_types.empty()?description.boundary_types:field.boundary_types);
+        else output<<"[]";
+        output << '}';
     }
     output << "\n  ],\n  \"x-equations\": [";
     for (std::size_t i = 0; i < description.equations.size(); ++i) {

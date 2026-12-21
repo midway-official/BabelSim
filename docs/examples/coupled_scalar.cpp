@@ -20,26 +20,19 @@ const babelsim::ConfigurationDescription<CoupledConfig>& description() {
             {"T", DescribedFieldType::Scalar, DescribedFieldLocation::Cell, FieldRole::Input, "1", "First scalar.", "1"},
             {"C", DescribedFieldType::Scalar, DescribedFieldLocation::Cell, FieldRole::Input, "1", "Second scalar.", "0"},
             {"total", DescribedFieldType::Scalar, DescribedFieldLocation::Cell, FieldRole::Output, "1", "Conserved sum.", "0", FieldInitialization::Computed, {}}};
-        ParameterDescription diffusion;
-        diffusion.name = "diffusivity"; diffusion.minimum = 0.0; diffusion.unit = "m^2/s";
-        diffusion.explanation = "Common nonnegative diffusion coefficient.";
-        result.bind(diffusion, &CoupledConfig::diffusivity);
-        auto exchange = diffusion; exchange.name = "coupling"; exchange.unit = "1/s";
-        exchange.explanation = "Nonnegative exchange coefficient.";
-        result.bind(exchange, &CoupledConfig::coupling);
-        ParameterDescription iterations;
-        iterations.name = "couplingIterations"; iterations.dictionary = ParameterDictionary::Solution;
-        iterations.required = false; iterations.default_value = 100; iterations.minimum = 1; iterations.maximum = 10000;
-        iterations.explanation = "Maximum coupled iterations per time step.";
-        result.bind(iterations, &CoupledConfig::iterations);
-        auto tolerance = iterations; tolerance.name = "couplingTolerance"; tolerance.default_value = 1e-10;
-        tolerance.minimum = 0.0; tolerance.exclusive_minimum = true; tolerance.maximum.reset();
-        tolerance.explanation = "Relative scalar change acceptance tolerance.";
-        result.bind(tolerance, &CoupledConfig::tolerance);
+        result.physics("diffusivity", &CoupledConfig::diffusivity)
+            .unit("m^2/s").min(0).example(0.1).description("Common diffusion coefficient.");
+        result.physics("coupling", &CoupledConfig::coupling)
+            .unit("1/s").min(0).example(0.2).description("Exchange coefficient.");
+        result.solution("coupling.maxIterations", &CoupledConfig::iterations)
+            .defaultValue(100).min(1).max(10000).description("Maximum iterations per time step.");
+        result.solution("convergence.coupling", &CoupledConfig::tolerance)
+            .defaultValue(1e-10).positive().description("Relative change tolerance.");
+        result.supports_case_template = true;
         result.equations = {{"temperature", "T", {"diffusion"}, "First exchange equation."},
             {"concentration", "C", {"diffusion"}, "Second exchange equation."}};
         result.time_methods = {TimeMethod::Euler};
-        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry", "inletOutlet"};
+        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
         return result;
     }();
     return spec;
@@ -52,36 +45,34 @@ babelsim::SolverResult runCoupled(babelsim::Case& problem) {
     auto& T = problem.load.scalarField("T");
     auto& C = problem.load.scalarField("C");
     auto& total = problem.create.scalarField("total");
-    problem.output(total);
-    auto temperature = equ::createEquation(problem, spec.equation("temperature"), T);
-    auto concentration = equ::createEquation(problem, spec.equation("concentration"), C);
-    time::HistoryGroup histories;
-    auto& oldT = histories.addHistory(T);
-    auto& oldC = histories.addHistory(C);
-    histories.trackForRollback(total);
-    auto clock = time::makeStepper(problem);
-    const int interval = readWriteInterval(problem);
+    problem.output.select(total);
+    auto temperature = problem.equation("temperature", T);
+    auto concentration = problem.equation("concentration", C);
+    auto clock = problem.timeStepper();
+    auto& oldT = clock.history(T);
+    auto& oldC = clock.history(C);
+    clock.histories().trackForRollback(total);
     const monitor::Reporter reporter("coupledScalar");
     problem.finalizeInitialization();
     while (!clock.finished()) {
-        auto step = time::beginStep(clock, histories);
+        auto step = clock.beginStep();
         bool settled = false;
         for (int iteration = 0; iteration < config.iterations; ++iteration) {
-            const ScalarField previousT = T;
-            const ScalarField previousC = C;
+            const auto previousT = T.snapshot();
+            const auto previousC = C.snapshot();
             temperature.reset();
-            equ::ddt(temperature, 1.0, oldT);
-            equ::laplacian(temperature, config.diffusivity, -1, "diffusion");
-            equ::reaction(temperature, config.coupling);
-            equ::source(temperature, C, config.coupling);
-            const auto solveT = equ::solve(temperature);
+            temperature.ddt(1.0, oldT);
+            temperature.diffusion(config.diffusivity);
+            temperature.reaction(config.coupling);
+            temperature.source(C, config.coupling);
+            const auto solveT = temperature.solve();
             if (!solveT.converged()) return SolverResult{solveT.status};
             concentration.reset();
-            equ::ddt(concentration, 1.0, oldC);
-            equ::laplacian(concentration, config.diffusivity, -1, "diffusion");
-            equ::reaction(concentration, config.coupling);
-            equ::source(concentration, T, config.coupling);
-            const auto solveC = equ::solve(concentration);
+            concentration.ddt(1.0, oldC);
+            concentration.diffusion(config.diffusivity);
+            concentration.reaction(config.coupling);
+            concentration.source(T, config.coupling);
+            const auto solveC = concentration.solve();
             if (!solveC.converged()) return SolverResult{solveC.status};
             const double change = std::max(diagnostics::relativeChange(T, previousT),
                                            diagnostics::relativeChange(C, previousC));
@@ -94,7 +85,7 @@ babelsim::SolverResult runCoupled(babelsim::Case& problem) {
         if (!settled) return SolverResult::notConverged();
         total.assign(T + C);
         step.accept();
-        if (clock.step() % interval == 0 || clock.finished()) write(problem, clock);
+        problem.output.writeIfDue(clock);
     }
     return SolverResult::completed();
 }

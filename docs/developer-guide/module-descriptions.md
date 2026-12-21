@@ -12,7 +12,7 @@ build/babelsim-solve -describe heat
 build/babelsim-solve -describe piso -format json
 build/babelsim-solve -describe kOmega
 build/babelsim-solve -template heat -output work/describedHeat
-build/babelsim-solve -case work/describedHeat -time first
+build/babelsim-solve -case work/describedHeat -run first
 ```
 
 `-describe` 不构造 Case 或推进时间。heat、transport 的通用模板包括单单元立方体网格、输入场、physics、methods、solution、control、output、README 和 module.schema.json。生成器拒绝覆盖已有目录。必需参数的 `template_value` 是示范值，不会将参数变为可省略；methods/solution 生成底层要求的完整配置。
@@ -74,7 +74,7 @@ auto& C = problem.load.scalarField("C");
 auto equation = equ::createEquation(problem, spec.equation("concentration"), C);
 time::HistoryGroup histories;
 auto& oldC = histories.addHistory(C);
-auto clock = time::makeStepper(problem);
+auto clock = problem.timeStepper();
 problem.finalizeInitialization();
 // 循环直接使用 config.material.diffusivity / config.corrections。
 ```
@@ -113,7 +113,7 @@ const ConfigurationDescription<builtin::HeatConfig>& description() {
 | source_field | HomogeneousCorrection 的原始物理场名称 |
 | type / location | scalar/vector/tensor 与 cell/face，初始化检查要求匹配 |
 
-例如 RANS 的 U、phi 和 muEffective 由宿主提供；mut 是模型输出。SIMPLE 的 pPrime 是 Case 持有的 Work，来源为 HomogeneousCorrection，source_field 为 p。文档与 JSON 同时输出角色和来源；模板仅为 File 来源生成初值文件。场的输出选择仍由 `problem.output(field)` 或 output.bs 控制。
+例如 RANS 的 U、phi 和 muEffective 由宿主提供；mut 是模型输出。SIMPLE 的 pPrime 是 Case 持有的 Work，来源为 HomogeneousCorrection，source_field 为 p。文档与 JSON 同时输出角色和来源；模板仅为 File 来源生成初值文件。场的输出选择由 `problem.output.select(field)` 和 output.bs 共同控制，用户配置具有最终优先级。
 
 常量数值、初值公式和物理有效性仍由显式 C++ 初始化与模型检查负责。描述不执行表达式，也不能仅凭“有场值”判断物理初值正确。
 

@@ -53,7 +53,7 @@ def main() -> None:
             original = (case / "physics/model.bs").read_bytes()
             run([solver, "-template", name, "-output", str(case)], ok=False)
             assert (case / "physics/model.bs").read_bytes() == original
-            run([solver, "-case", str(case), "-time", "generated"])
+            run([solver, "-case", str(case), "-run", "generated"])
             with (case / "results/generated/rank-0000" / f"{field}.csv").open() as stream:
                 rows = list(csv.DictReader(stream))
             assert len(rows) == 1
@@ -61,11 +61,19 @@ def main() -> None:
             assert abs(value - 0.05) < 1e-10, (name, value)
             methods = case / "numerics/methods.bs"
             methods.write_text(methods.read_text().replace("time euler", "time bdf2"))
-            run([solver, "-case", str(case), "-time", "generatedBdf2"])
+            run([solver, "-case", str(case), "-run", "generatedBdf2"])
             with (case / "results/generatedBdf2/rank-0000" / f"{field}.csv").open() as stream:
                 value = float(next(csv.DictReader(stream))["value0"])
             assert abs(value - 0.05) < 1e-10, (name, "bdf2", value)
-        run([solver, "-template", "piso", "-output", str(work / "unsupported")], ok=False)
+        for name in ("simple", "transientSimple", "piso"):
+            case = work / name
+            run([solver, "-template", name, "-output", str(case)])
+            assert (case / "case.bs").read_text() == f"solver {name}\n"
+            run([solver, "-case", str(case), "-check"])
+            assert not (case / "results").exists()
+            run([solver, "-case", str(case)])
+            assert (case / "results/baseline/rank-0000/U.csv").is_file()
+        run([solver, "-template", "kOmega", "-output", str(work / "unsupported")], ok=False)
         assert not (work / "unsupported").exists()
         if args.external:
             external = str(args.external.resolve())
@@ -73,7 +81,7 @@ def main() -> None:
             assert schema["title"] == "customHeat"
             case = work / "external"
             run([external, "-template", "customHeat", "-output", str(case)])
-            run([external, "-case", str(case), "-time", "generated"])
+            run([external, "-case", str(case), "-run", "generated"])
     print("module_description_workflow_test: discovery, schema/docs, no-overwrite templates, Euler/BDF2 tutorials passed")
 
 

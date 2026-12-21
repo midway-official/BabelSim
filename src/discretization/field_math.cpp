@@ -21,6 +21,7 @@ double reduceField(const Field<T>& field, Function valueOf, Reduction reduction,
                                      : detail::meshData(field.mesh()).owned_faces;
     double local = reduction == Reduction::Maximum ? -std::numeric_limits<double>::infinity() : 0.0;
     for (Index i : owned_entities) {
+        if (field.location()==FieldLocation::Face && !detail::isOwned(field.mesh(),field.mesh().owner(i))) continue;
         const double weight = weighting == Weight::Unit                 ? 1.0
                               : field.location() == FieldLocation::Cell ? field.mesh().cellVolume(i)
                                                                         : field.mesh().faceArea(i);
@@ -55,6 +56,7 @@ reduceNorms(std::initializer_list<std::reference_wrapper<const Field<T>>> fields
                                          : detail::meshData(field.mesh()).owned_faces;
         const auto* values = detail::fieldData(field);
         for (Index i : owned_entities) {
+        if (field.location()==FieldLocation::Face && !detail::isOwned(field.mesh(),field.mesh().owner(i))) continue;
             if constexpr (std::is_same_v<T, double>)
                 local[index] += values[i] * values[i];
             else
@@ -70,6 +72,46 @@ reduceNorms(std::initializer_list<std::reference_wrapper<const Field<T>>> fields
     return global;
 }
 }
+namespace {
+double measure(const ScalarField& f, FieldLocation location, const std::string& patch,
+               bool weighted, bool mean) {
+    f.validateStorage();
+    const auto& mesh=f.mesh();
+    if (&mesh!=&detail::execution().mesh() || f.location()==FieldLocation::Vertex ||
+        (f.location()!=location && (patch.empty() || !weighted)))
+        throw std::invalid_argument("incompatible field location for reduction");
+    Index id=invalid_index;
+    if (!patch.empty()) {
+        for (Index i=0;i<mesh.patchCount();++i)
+            if (mesh.patchName(i)==patch && mesh.patchKind(i)!=PatchKind::Processor) id=i;
+        if (id==invalid_index) throw std::invalid_argument("unknown physical patch: "+patch);
+    }
+    double local[2]={},global[2]={};
+    const bool face=location==FieldLocation::Face;
+    const auto& data=detail::meshData(mesh);
+    for (Index i : face ? data.owned_faces : data.owned_cells) {
+        if (face && !detail::isOwned(mesh,mesh.owner(i))) continue;
+        if (id!=invalid_index && (!mesh.boundaryFace(i) || mesh.boundaryPatch(i)!=id)) continue;
+        const double value=face && f.location()==FieldLocation::Cell ?
+            detail::FieldAccess::trace(f,i) : detail::fieldData(f)[i];
+        const double w=!weighted ? 1. : face ? mesh.faceArea(i) : mesh.cellVolume(i);
+        local[0]+=w*value;
+        local[1]+=w;
+    }
+    detail::execution().backend().sum(local,global,2);
+    if (mean && !(global[1]>0)) throw std::invalid_argument("empty averaging region");
+    return mean ? global[0]/global[1] : global[0];
+}
+}
+double min(const ScalarField& f) {
+    return -reduceField(f,[](double v){return -v;},Reduction::Maximum,Weight::Unit);
+}
+double average(const ScalarField& f) { return measure(f,f.location(),{},false,true); }
+double volumeIntegral(const ScalarField& f) { return measure(f,FieldLocation::Cell,{},true,false); }
+double volumeAverage(const ScalarField& f) { return measure(f,FieldLocation::Cell,{},true,true); }
+double surfaceIntegral(const ScalarField& f,const std::string& patch) { return measure(f,FieldLocation::Face,patch,true,false); }
+double surfaceAverage(const ScalarField& f,const std::string& patch) { return measure(f,FieldLocation::Face,patch,true,true); }
+double fluxSum(const ScalarField& f,const std::string& patch) { return measure(f,FieldLocation::Face,patch,false,false); }
 double sum(const ScalarField& field) {
     return reduceField(
         field, [](double v) { return v; }, Reduction::Sum, Weight::Unit);

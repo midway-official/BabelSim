@@ -21,7 +21,7 @@ struct TimeControl {
 
 class Case;
 class Mesh;
-namespace time { class Step; }
+namespace time { class Step; class HistoryGroup; struct HistoryAccess; }
 // Explicit time service. Queries have no side effects; only advance() changes time.
 class TimeStepper {
 public:
@@ -36,10 +36,12 @@ public:
     double end() const { return options_.end_time; }
     double dt() const { return dt_; }
     int step() const { return step_; }
+    bool pending() const { return attempt_active_; }
     bool finished() const { return value_ >= options_.end_time; }
     const Case& owner() const {return *case_;}
     const Mesh& mesh() const;
 private:
+    time::HistoryGroup* managedHistories() const;
     void advanceImpl(double requestedDt, bool explicitStep);
     Case* case_;
     TimeControl options_;
@@ -48,6 +50,9 @@ private:
     bool variable_steps_=false;
     bool attempt_active_=false;
     friend class time::Step;
+    friend class Case;
+    friend struct time::HistoryAccess;
+    double origin_=0;
 };
 namespace time {
 TimeStepper makeStepper(Case&);

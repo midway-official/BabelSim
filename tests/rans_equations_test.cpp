@@ -33,9 +33,9 @@ int main(int argc, char** argv) {
         const auto model_name = problem.read.physics().word("turbulenceModel");
         if (model_name == "SA")
             problem.load.scalarField("nuTilda").setBoundary(0, fixedValue(0.0));
-        for(const char* key:{"maxIterations","nonOrthogonalCorrections","velocityRelaxation",
-            "pressureRelaxation","continuityTolerance","velocityTolerance","momentumTolerance",
-            "pressureCorrectionTolerance"})
+        for(const char* key:{"coupling.maxIterations","coupling.nonOrthogonalCorrections","coupling.velocityRelaxation",
+            "coupling.pressureRelaxation","convergence.continuity","convergence.velocity","convergence.momentum",
+            "convergence.pressureCorrection"})
             if(problem.read.solution().contains(key)) (void)problem.read.solution().number(key);
         std::unique_ptr<rans::Model, void(*)(rans::Model*)> model(
             rans::createModel(problem, U, phi, effective, {rho, mu, model_name}, momentumControl.spatial), rans::destroy);
@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
         time::HistoryGroup histories;
         model->registerTimeState(histories);
         auto time=time::makeStepper(problem);
-        const double relaxation = problem.read.solution().fraction("turbulenceRelaxation", 0.7);
+        const double relaxation = problem.read.solution().fraction("turbulence.relaxation", 0.7);
         const std::vector<std::string> names = model_name == "SA"
             ? std::vector<std::string>{"nuTilda"}
             : model_name == "kOmega" ? std::vector<std::string>{"omega", "k"}

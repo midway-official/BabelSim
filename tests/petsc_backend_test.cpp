@@ -413,7 +413,7 @@ int main(int argc, char** argv) {
             std::vector<Index> face_ids(static_cast<std::size_t>(isolated.faceCount()));
             for (Index face = 0; face < isolated.faceCount(); ++face)
                 face_ids[face] = parallel.rank * isolated.faceCount() + face;
-            detail::MeshAccess::setPartition(isolated, parallel.size, 3,
+            detail::MeshAccess::setPartition(isolated, parallel.size, parallel.size*isolated.faceCount(), 3,
                 {parallel.rank}, {parallel.rank}, {0}, std::move(face_ids),
                 std::vector<Index>(static_cast<std::size_t>(isolated.faceCount()), parallel.rank),
                 parallel.rank);

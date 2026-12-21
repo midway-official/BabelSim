@@ -1,5 +1,6 @@
 #pragma once
 
+#include "babelsim/vector.h"
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -33,9 +34,30 @@ std::vector<ConfigToken> readConfigTokens(const std::filesystem::path& path);
 
 // 命名字典的只读数值接口。求解器只声明自己需要的物性/算法参数，不再编写解析器。
 // 记录已读取项，运行前拒绝拼错或无人使用的设置；错误包含文件和行号。
+// CSV: one independent coordinate followed by one or more value columns.
+// Rows are strictly increasing. Interpolation holds endpoints outside the range.
+class NumericTable {
+public:
+    explicit NumericTable(const std::filesystem::path& path);
+    NumericTable()=default;
+    double operator()(double x, std::size_t component=0) const;
+    std::size_t components() const { return columns_; }
+    const std::filesystem::path& path() const { return path_; }
+    const std::vector<double>& coordinates() const { return coordinates_; }
+private:
+    std::filesystem::path path_;
+    std::size_t columns_=0;
+    std::vector<double> coordinates_,values_;
+};
+
 class Parameters {
 public:
     explicit Parameters(const std::filesystem::path& path);
+    Vec3 vector(const std::string& key) const;
+    Tensor3 tensor(const std::string& key) const;
+    std::vector<double> array(const std::string& key) const;
+    NumericTable table(const std::string& key) const;
+    const std::vector<ConfigLine>& entries() const { return m_lines; }
     bool contains(const std::string& key) const;
     const std::filesystem::path& sourcePath() const { return m_path; }
     ParameterInfo inspect(const std::string& key) const;

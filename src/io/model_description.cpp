@@ -24,6 +24,10 @@ const char* typeName(ParameterType type) {
         return "integer";
     case ParameterType::Boolean:
         return "boolean";
+    case ParameterType::Vector: return "vector";
+    case ParameterType::Tensor: return "tensor";
+    case ParameterType::Array: return "array";
+    case ParameterType::Table: return "table";
     case ParameterType::Word:
         return "string";
     }
@@ -107,6 +111,10 @@ bool hasType(const ParameterValue& value, ParameterType type) {
     return (type == ParameterType::Number && std::holds_alternative<double>(value)) ||
            (type == ParameterType::Integer && std::holds_alternative<int>(value)) ||
            (type == ParameterType::Boolean && std::holds_alternative<bool>(value)) ||
+           (type == ParameterType::Vector && std::holds_alternative<Vec3>(value)) ||
+           (type == ParameterType::Tensor && std::holds_alternative<Tensor3>(value)) ||
+           (type == ParameterType::Array && std::holds_alternative<std::vector<double>>(value)) ||
+           (type == ParameterType::Table && std::holds_alternative<NumericTable>(value)) ||
            (type == ParameterType::Word && std::holds_alternative<std::string>(value));
 }
 double numericValue(const ParameterValue& value) {
@@ -120,7 +128,16 @@ void checkValue(const ParameterDescription& parameter, const ParameterValue& val
                 const std::string& context) {
     if (!hasType(value, parameter.type))
         throw std::invalid_argument(context + ": expected " + typeName(parameter.type));
-    if (parameter.type == ParameterType::Number || parameter.type == ParameterType::Integer) {
+    if (auto vector=std::get_if<Vec3>(&value)) {
+        if (!std::isfinite(norm(*vector))) throw std::invalid_argument(context+": invalid vector");
+    } else if (auto tensor=std::get_if<Tensor3>(&value)) {
+        for (auto row:tensor->rows) if (!std::isfinite(norm(row))) throw std::invalid_argument(context+": invalid tensor");
+    } else if (auto array=std::get_if<std::vector<double>>(&value)) {
+        if (array->empty() || !std::all_of(array->begin(),array->end(),[](double v){return std::isfinite(v);}))
+            throw std::invalid_argument(context+": invalid array");
+    } else if (auto table=std::get_if<NumericTable>(&value)) {
+        if (!table->components()) throw std::invalid_argument(context+": empty table");
+    } else if (parameter.type == ParameterType::Number || parameter.type == ParameterType::Integer) {
         const double number = numericValue(value);
         if (!std::isfinite(number))
             throw std::invalid_argument(context + ": expected a finite number");
@@ -154,6 +171,10 @@ ParameterValue readValue(const Parameters& input, const ParameterDescription& pa
         return input.integer(parameter.name);
     case ParameterType::Boolean:
         return input.boolean(parameter.name);
+    case ParameterType::Vector: return input.vector(parameter.name);
+    case ParameterType::Tensor: return input.tensor(parameter.name);
+    case ParameterType::Array: return input.array(parameter.name);
+    case ParameterType::Table: return input.table(parameter.name);
     case ParameterType::Word:
         return input.word(parameter.name);
     }
@@ -320,6 +341,9 @@ void validateModuleDescription(const ModuleDescription& description) {
     std::set<std::string> names;
     for (const auto& field : description.fields) {
         requireName(field.name, "field");
+        for (const auto& type: field.boundary_types)
+            if (std::find(description.boundary_types.begin(),description.boundary_types.end(),type)==description.boundary_types.end())
+                throw std::invalid_argument("field "+field.name+" has an undeclared boundary type "+type);
         if (!names.insert(field.name).second)
             throw std::invalid_argument("duplicate module field: " + field.name);
         fieldTypeName(field.type);
@@ -467,7 +491,7 @@ detail::module_description::prepareModuleConfiguration(const Case& problem,
     for (const auto& field : description.fields) {
         if (field.initialization == FieldInitialization::File)
             checkFieldHeader(problem.definition().fields_directory / (field.name + ".field"), field,
-                             description.boundary_types);
+                             field.boundary_types.empty()?description.boundary_types:field.boundary_types);
     }
     for (const auto& equation : description.equations) {
         const std::string key = "equation." + equation.name;
@@ -475,12 +499,9 @@ detail::module_description::prepareModuleConfiguration(const Case& problem,
         if (found == problem.read.methods().named.end())
             throw std::invalid_argument("module " + description.name +
                                         " needs numerical configuration " + key);
-        found->second.options.requireComplete(key);
-        for (const auto& option :
-             {"kspType", "pcType", "absoluteTolerance", "relativeTolerance", "maxIterations"})
-            if (!problem.read.solution().contains(key + "." + option))
-                throw std::invalid_argument(problem.read.solution().sourcePath().string() +
-                                            ": missing entry " + key + "." + option);
+        if (!problem.read.solution().contains("linearSolver." + equation.name + ".method"))
+            throw std::invalid_argument(problem.read.solution().sourcePath().string() +
+                                        ": missing linearSolver " + equation.name + " method");
     }
     return parameters;
 }

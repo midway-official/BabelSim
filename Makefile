@@ -98,6 +98,7 @@ TEST_SOURCES := tests/numerical_configuration_test.cpp \
                 tests/case_io_test.cpp \
                 tests/field_writer_test.cpp \
                 tests/scalar_equation_test.cpp \
+                tests/dsl_test.cpp \
                 tests/time_history_test.cpp \
                 tests/cavity_regression_test.cpp \
                 tests/cavity_3d_test.cpp \
@@ -277,41 +278,41 @@ test-mpi: $(MPI_TESTS) $(BUILD)/petsc_backend_test $(BUILD)/residual_restart_tes
 
 test-mpi-heat: $(BUILD)/babelsim-solve
 	TMPDIR=/tmp mpirun -np 1 $(BUILD)/babelsim-solve \
-		-case cases/heat -time mpi-np1
+		-case cases/heat -run mpi-np1
 	TMPDIR=/tmp mpirun -np 2 $(BUILD)/babelsim-solve \
-		-case cases/heat -time mpi-np2
+		-case cases/heat -run mpi-np2
 	python3 tools/compare_parallel_results.py \
 		cases/heat/results/mpi-np1 cases/heat/results/mpi-np2 \
 		--atol 1e-9 --rtol 1e-9
 
 test-mpi-poiseuille: $(BUILD)/babelsim-solve $(BUILD)/babelsim-post
 	TMPDIR=/tmp mpirun -np 1 $(BUILD)/babelsim-solve \
-		-case cases/poiseuille -time mpi-np1
+		-case cases/poiseuille -run mpi-np1
 	TMPDIR=/tmp mpirun -np 2 $(BUILD)/babelsim-solve \
-		-case cases/poiseuille -time mpi-np2
+		-case cases/poiseuille -run mpi-np2
 	TMPDIR=/tmp mpirun -np 4 $(BUILD)/babelsim-solve \
-		-case cases/poiseuille -time mpi-np4
+		-case cases/poiseuille -run mpi-np4
 	python3 tools/compare_parallel_results.py \
 		cases/poiseuille/results/mpi-np1 cases/poiseuille/results/mpi-np2 \
 		--atol 5e-6 --rtol 5e-6
 	python3 tools/compare_parallel_results.py \
 		cases/poiseuille/results/mpi-np1 cases/poiseuille/results/mpi-np4 \
 		--atol 5e-6 --rtol 5e-6
-	$(BUILD)/babelsim-post -case cases/poiseuille -time mpi-np4 -format vtk tecplot
+	$(BUILD)/babelsim-post -case cases/poiseuille -run mpi-np4 -format vtk tecplot
 
 validate-cavity: $(BUILD)/babelsim-solve
 	TMPDIR=/tmp mpirun -np 4 $(BUILD)/babelsim-solve \
-		-case cases/cavity -time validation-mpi4
+		-case cases/cavity -run validation-mpi4
 	python3 cases/cavity/validation/validate_cavity.py \
 		cases/cavity/results/validation-mpi4
 
 postprocess-mpi-poiseuille:
 	@test -d cases/poiseuille/results/mpi-np4 || \
 		(echo "run make test-mpi-poiseuille first" && exit 1)
-	$(BUILD)/babelsim-post -case cases/poiseuille -time mpi-np4 -format vtk tecplot
+	$(BUILD)/babelsim-post -case cases/poiseuille -run mpi-np4 -format vtk tecplot
 
 validate-poiseuille: $(BUILD)/babelsim-solve
-	$(BUILD)/babelsim-solve -case cases/poiseuille -time validation
+	$(BUILD)/babelsim-solve -case cases/poiseuille -run validation
 	python3 tools/validate_poiseuille.py cases/poiseuille/results/validation/rank-0000/U.csv \
 		--y-min 0.0 --y-max 1.0
 

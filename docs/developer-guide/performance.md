@@ -8,7 +8,7 @@
 
 ```bash
 python3 docs/examples/create_case.py --template piso --output work/performanceCase
-mpirun -np 2 build/babelsim-solve -case work/performanceCase -time observation \
+mpirun -np 2 build/babelsim-solve -case work/performanceCase -run observation \
   -performance work/performanceCase/performance/observation
 ```
 

@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     shutil.copytree(ROOT / "cases/poiseuille", simple_case, ignore=shutil.ignore_patterns("results", "post"))
     for count in (1, 2, 4):
         result = run("mpirun", "-np", count, work / "external-simple", "-case", simple_case,
-                     "-time", f"np{count}", cwd=work)
+                     "-run", f"np{count}", cwd=work)
         assert "converged=true" in result.stdout, result.stdout
         # 一次诊断由框架统一输出，不能让每个进程都打印一份相同日志。
         assert sum("converged=true" in line for line in result.stdout.splitlines()) == 1
@@ -201,14 +201,14 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
         (case / "numerics/methods.bs").write_text("\n".join(methods) + "\n")
         solutions = []
         for name in method_profiles[solver]:
-            ksp = "cg" if name == "pressureCorrection" else "bcgs"
-            pc = "hypre" if name == "pressureCorrection" else "bjacobi"
+            ksp = "cg" if name == "pressureCorrection" else "bicgstab"
+            pc = "hypre" if name == "pressureCorrection" else "blockJacobi"
             solutions.extend([
-                f"equation.{name}.kspType {ksp}",
-                f"equation.{name}.pcType {pc}",
-                f"equation.{name}.absoluteTolerance 1e-14",
-                f"equation.{name}.relativeTolerance 1e-10",
-                f"equation.{name}.maxIterations 1000",
+                f"linearSolver.{name}.method {ksp}",
+                f"linearSolver.{name}.preconditioner {pc}",
+                f"linearSolver.{name}.absoluteTol 1e-14",
+                f"linearSolver.{name}.relativeTol 1e-10",
+                f"linearSolver.{name}.maxIterations 1000",
             ])
         (case / "numerics/solution.bs").write_text("\n".join(solutions) + "\n")
         field = (case / "fields/initial/T.field").read_text().replace("field T", "field C")
@@ -217,7 +217,7 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
         (case / "fields/initial/C.field").write_text(field)
         for count in (1, 2, 4):
             run("mpirun", "-np", count, work / "external-solver", "-case", case,
-                "-time", f"np{count}", cwd=work)
+                "-run", f"np{count}", cwd=work)
             result = case / "results" / f"np{count}" / "0.05"
             run(work / "reader", result, cwd=work)
             if solver == "transport_extension":
@@ -248,7 +248,7 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
         '#include "babelsim/application.h"\n#include "babelsim/case.h"\n#include <cstdlib>\n#include <iostream>\n'
         'babelsim::SolverResult failure(babelsim::Case& problem){\n'
         ' (void)problem.read.physics().number("strength");\n'
-        ' auto& field=problem.create.scalarField("failed",0.0); problem.output(field);\n'
+        ' auto& field=problem.create.scalarField("failed",0.0); problem.output.select(field);\n'
         ' const char* rank=std::getenv("OMPI_COMM_WORLD_RANK");\n'
         ' return rank && rank[0]==\'0\' ? babelsim::SolverResult::numericalFailure() : babelsim::SolverResult::completed(); }\n'
         '#if defined(TEST_EMPTY)\n'
@@ -280,7 +280,7 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
         run("g++", "-std=c++17", "-Iinclude", f"-D{definition}", "-c", "failure.cpp", "-o", "failure.o", cwd=work)
         objects = ["failure.o", "duplicate.o"] if name == "duplicate" else ["failure.o"]
         run("mpic++", *objects, "libbabelsim.a", *PETSC_LINK, "-o", name, cwd=work)
-        failure = run("mpirun", "-np", 2, work / name, "-case", case, "-time", name, cwd=work, success=False)
+        failure = run("mpirun", "-np", 2, work / name, "-case", case, "-run", name, cwd=work, success=False)
         if expected:
             assert expected in failure.stderr
         else:

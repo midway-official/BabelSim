@@ -50,9 +50,9 @@ struct PartitionInput {
     std::vector<PatchSpec> patches;
     std::vector<Index> cell_ids, cell_owners, cell_depths, face_ids, face_owners;
 
-    Mesh finalize(Index global_cells, Index layers, Index rank) {
+    Mesh finalize(Index global_cells, Index global_faces, Index layers, Index rank) {
         Mesh local = Mesh::polyhedral(std::move(vertices), std::move(faces), std::move(patches));
-        detail::MeshAccess::setPartition(local, global_cells, layers, std::move(cell_ids),
+        detail::MeshAccess::setPartition(local, global_cells, global_faces, layers, std::move(cell_ids),
                                          std::move(cell_owners), std::move(cell_depths),
                                          std::move(face_ids), std::move(face_owners), rank);
         local.validate();
@@ -79,8 +79,8 @@ void collectiveMeshError(const std::string& local_error, const ParallelContext& 
 }
 
 struct PackedPartition {
-    // Wire format: five counts followed by packed coordinates and topology.
-    enum CountSlot { Vertices, Faces, FacePoints, Cells, GlobalCells, CountSlots };
+    // Wire format: six counts followed by packed coordinates and topology.
+    enum CountSlot { Vertices, Faces, FacePoints, Cells, GlobalCells, GlobalFaces, CountSlots };
     Index counts[CountSlots]{};
     std::vector<double> coordinates;
     std::vector<Index> topology;
@@ -104,7 +104,7 @@ struct PackedPartition {
     }
 
     PackedPartition() = default;
-    PackedPartition(const PartitionInput& input, Index global_cells) {
+    PackedPartition(const PartitionInput& input, Index global_cells, Index global_faces) {
         counts[PackedPartition::Vertices] =
             detail::mpiCount(input.vertices.size(), "local vertices");
         counts[PackedPartition::Faces] = detail::mpiCount(input.faces.size(), "local faces");
@@ -114,6 +114,7 @@ struct PackedPartition {
         counts[PackedPartition::FacePoints] = detail::mpiCount(points, "local face points");
         counts[PackedPartition::Cells] = detail::mpiCount(input.cell_ids.size(), "local cells");
         counts[PackedPartition::GlobalCells] = global_cells;
+        counts[PackedPartition::GlobalFaces] = global_faces;
         allocate();
         patches = input.patches;
         std::size_t i = 0;
@@ -342,7 +343,7 @@ Mesh decompose(const Mesh& global, const ParallelContext& parallel, Index ghost_
         return global;
     const auto owners = detail::partitionOwners(global, parallel.size);
     return partitionInput(global, owners, parallel.rank, parallel.size, ghost_layers)
-        .finalize(global.globalCellCount(), ghost_layers, parallel.rank);
+        .finalize(global.globalCellCount(), global.globalFaceCount(), ghost_layers, parallel.rank);
 }
 
 Mesh distributeMesh(const ParallelContext& parallel, Index ghost_layers,
@@ -373,7 +374,7 @@ Mesh distributeMesh(const ParallelContext& parallel, Index ghost_layers,
             try {
                 outgoing = PackedPartition(
                     partitionInput(global, owners, peer, parallel.size, ghost_layers),
-                    global.globalCellCount());
+                    global.globalCellCount(),global.globalFaceCount());
             } catch (const std::exception& exception) {
                 error = exception.what();
             }
@@ -427,6 +428,7 @@ Mesh distributeMesh(const ParallelContext& parallel, Index ghost_layers,
         const Index global_cells = parallel.rank == 0
                                        ? global.globalCellCount()
                                        : received.counts[PackedPartition::GlobalCells];
+        const Index global_faces = parallel.rank == 0 ? global.globalFaceCount() : received.counts[PackedPartition::GlobalFaces];
         PartitionInput input = parallel.rank == 0
                                    ? partitionInput(global, owners, 0, parallel.size, ghost_layers)
                                    : received.unpack();
@@ -435,7 +437,7 @@ Mesh distributeMesh(const ParallelContext& parallel, Index ghost_layers,
         detail::MeshAccess::replace(global, Mesh{});
         received = PackedPartition{};
         detail::MeshAccess::replace(local,
-                                    input.finalize(global_cells, ghost_layers, parallel.rank));
+                                    input.finalize(global_cells,global_faces, ghost_layers, parallel.rank));
     } catch (const std::exception& exception) {
         error = exception.what();
     }

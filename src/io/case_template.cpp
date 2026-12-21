@@ -44,11 +44,7 @@ void writeCaseTemplate(const ModuleDescription& description,
     try {
         for (const auto* child : {"mesh", "fields/initial", "physics", "numerics"})
             std::filesystem::create_directories(directory / child);
-        writeFile(directory / "case.bs",
-                  "solver " + description.name +
-                      "\nmesh mesh/domain.mesh\nfields fields/initial\nphysics physics/model.bs\n"
-                      "methods numerics/methods.bs\nsolution numerics/solution.bs\ncontrol "
-                      "control.bs\noutput output.bs\n");
+        writeFile(directory / "case.bs", "solver " + description.name + "\n");
         writeFile(
             directory / "mesh/domain.mesh",
             "BABELSIM_MESH 3\nvertices 8\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n"
@@ -69,6 +65,7 @@ void writeCaseTemplate(const ModuleDescription& description,
                 continue;
             checkValue(parameter, *value, "tutorial " + parameter.name);
             values.insert(parameter.name, *value);
+            if (!parameter.required && !parameter.template_value) continue;
             auto& output =
                 parameter.dictionary == ParameterDictionary::Physics ? physics : solution;
             output << "# " << singleLine(parameter.explanation + " [" + parameter.unit + "]")
@@ -78,21 +75,25 @@ void writeCaseTemplate(const ModuleDescription& description,
         checkRelations(description, tutorial, "tutorial " + description.name);
         methods << "time " << timeName(description.time_methods.front()) << '\n';
         for (const auto& equation : description.equations) {
-            methods << "equation." << equation.name << ".interpolation linear\n"
-                    << "equation." << equation.name << ".gradient greenGauss\n"
-                    << "equation." << equation.name << ".convection upwind\n"
-                    << "equation." << equation.name << ".diffusion orthogonal\n";
-            solution << "equation." << equation.name << ".kspType bcgs\n"
-                     << "equation." << equation.name << ".pcType jacobi\n"
-                     << "equation." << equation.name << ".absoluteTolerance 1e-14\n"
-                     << "equation." << equation.name << ".relativeTolerance 1e-10\n"
-                     << "equation." << equation.name << ".maxIterations 1000\n";
+            methods << "\nequation " << equation.name << " {\n";
+            bool hasDiffusion = false, hasConvection = false;
+            for (const auto& term : equation.terms) {
+                hasDiffusion |= term == "diffusion";
+                hasConvection |= term == "convection";
+            }
+            if (hasConvection) methods << "    convection upwind\n";
+            if (hasDiffusion) methods << "    diffusion orthogonal\n";
+            if (!hasConvection && !hasDiffusion) methods << "    gradient greenGauss\n";
+            methods << "}\n";
+            solution << "\nlinearSolver " << equation.name << " {\n"
+                     << "    method bicgstab\n    preconditioner jacobi\n"
+                     << "    absoluteTol 1e-14\n    relativeTol 1e-10\n}\n";
         }
         writeFile(directory / "physics/model.bs", physics.str());
         writeFile(directory / "numerics/solution.bs", solution.str());
         writeFile(directory / "numerics/methods.bs", methods.str());
         writeFile(directory / "control.bs", "startTime 0\nendTime 0.05\ndeltaT 0.01\n");
-        writeFile(directory / "output.bs", "directory results\ntimeName final\nwriteInterval 1\n");
+        writeFile(directory / "output.bs", "run baseline\nwriteInterval 1\n");
         for (const auto& field : description.fields) {
             if (field.initialization != FieldInitialization::File)
                 continue;
@@ -101,7 +102,13 @@ void writeCaseTemplate(const ModuleDescription& description,
                    << "\n    location cell\n    internal uniform (" << field.template_value
                    << ")\n    boundary\n    {\n";
             for (const auto* patch : {"xmin", "xmax", "ymin", "ymax", "zmin", "zmax"})
-                output << "        " << patch << " { type zeroGradient }\n";
+                if (field.name == "p" && std::string(patch) == "xmax" &&
+                    field.type == DescribedFieldType::Scalar)
+                    output << "        " << patch << " { type fixedValue value (0) }\n";
+                else if (field.name == "U" && std::string(patch) != "xmax" && field.type == DescribedFieldType::Vector)
+                    output << "        " << patch << " { type fixedValue value (0 0 0) }\n";
+                else
+                    output << "        " << patch << " { type zeroGradient }\n";
             output << "    }\n}\n";
             writeFile(directory / "fields/initial" / (field.name + ".field"), output.str());
         }
