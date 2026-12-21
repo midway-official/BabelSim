@@ -1,8 +1,8 @@
 #pragma once
 
-#include "babelsim/parallel.h"
+#include "parallel/parallel.h"
 #include "babelsim/solver_control.h"
-#include "internal/petsc_assembly_plan.h"
+#include "backend/petsc_assembly_plan.h"
 
 #include <petscksp.h>
 

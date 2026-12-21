@@ -32,10 +32,6 @@ PETSC_PKG_CONFIG_PATH := $(PETSC_DIR)/lib/pkgconfig
 PETSC_CFLAGS = $(shell PKG_CONFIG_PATH="$(PETSC_PKG_CONFIG_PATH)" pkg-config --cflags PETSc 2>/dev/null)
 PETSC_LIBS = $(shell PKG_CONFIG_PATH="$(PETSC_PKG_CONFIG_PATH)" pkg-config --libs PETSc 2>/dev/null)
 CPPFLAGS ?= -Iinclude -Isrc -I$(EIGEN_DIR)
-CPPFLAGS += $(PETSC_CFLAGS)
-LDLIBS += $(PETSC_LIBS)
-LDFLAGS += -Wl,-rpath,$(PETSC_DIR)/lib
-
 # Optional multilevel graph partitioner. Set USE_METIS=0 for the dependency-free
 # graph-growth fallback, or supply METIS_CFLAGS/METIS_LIBS for a custom install.
 USE_METIS ?= auto
@@ -57,49 +53,25 @@ DEBUG_BUILD ?= build-debug
 DEBUG_OPTFLAGS ?= -O1 -g3 -fno-omit-frame-pointer \
                   -fsanitize=address,undefined -fno-sanitize-recover=all
 LIB := $(BUILD)/libbabelsim.a
-# 计算后端只需实现 internal/compute_backend.h 的 makeComputeBackend()。
-# Production uses PETSc Mat/Vec/KSP/PC directly. Legacy Eigen solvers are not
-# linked into the library or executable.
-COMPUTE_BACKEND_SOURCES ?= src/backend/petsc_backend.cpp \
-                          src/backend/petsc_session.cpp \
-                          src/backend/petsc_index_map.cpp \
-                          src/backend/petsc_assembly_plan.cpp \
-                          src/backend/petsc_linear_system.cpp \
-                          src/backend/solver_control.cpp
-SOURCES := src/core/mesh.cpp \
-           src/core/mesh_validation.cpp \
-           src/io/config.cpp \
-           src/io/model_description.cpp \
-           src/io/model_description_output.cpp \
-           src/io/case_template.cpp \
-           src/io/time_step.cpp \
-           src/io/case_reader.cpp \
-           src/io/case.cpp \
-           src/io/field_reader.cpp \
-           src/io/numerics_reader.cpp \
-           src/io/mesh_reader.cpp \
-           src/io/result_reader.cpp \
-           src/io/postprocess.cpp \
-           src/io/monitor.cpp \
-           src/geometry/geometry.cpp \
-           src/discretization/operators.cpp \
-           src/discretization/gradients.cpp \
-           src/discretization/equation_assembly.cpp \
-           src/discretization/fvm_execution.cpp \
-           src/discretization/procedural_equation.cpp \
-           src/discretization/field_math.cpp \
-           $(COMPUTE_BACKEND_SOURCES) \
-           src/parallel/parallel_context.cpp \
-           src/parallel/distributed_mesh.cpp \
-           src/parallel/halo_exchange.cpp \
-           src/parallel/mesh_partition.cpp \
-           src/parallel/parallel_writer.cpp \
-           src/runtime/runtime.cpp \
-           src/runtime/solver_api.cpp \
-           src/runtime/application.cpp \
-           $(filter-out $(wildcard src/physics/*/main.cpp),$(wildcard src/physics/*/*.cpp))
-OBJECTS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SOURCES))
+# The selected backend supplies makeComputeBackend. MPI partitioning and
+# result output are shared by all backends.
+PETSC_SOURCES := $(wildcard src/backend/petsc_*.cpp)
+COMPUTE_BACKEND_SOURCES ?= $(PETSC_SOURCES)
+# Normalize external paths before placing their objects under BUILD.
+BACKEND_SOURCES := $(patsubst $(CURDIR)/%,%,$(abspath $(COMPUTE_BACKEND_SOURCES)))
+SELECTED_PETSC_SOURCES := $(filter $(PETSC_SOURCES),$(BACKEND_SOURCES))
+ifneq ($(SELECTED_PETSC_SOURCES),)
+LDLIBS += $(PETSC_LIBS)
+LDFLAGS += -Wl,-rpath,$(PETSC_DIR)/lib
+endif
+
+FRAMEWORK_DIRS := src/core src/geometry src/discretization src/parallel src/runtime src/io
 SOLVER_SOURCES := $(wildcard src/physics/*/main.cpp)
+SOURCES := $(foreach dir,$(FRAMEWORK_DIRS),$(wildcard $(dir)/*.cpp)) \
+           $(filter-out $(SOLVER_SOURCES),$(wildcard src/physics/*/*.cpp))
+OBJECTS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SOURCES))
+BACKEND_OBJECTS := $(patsubst %.cpp,$(BUILD)/backend-objects/%.o,$(BACKEND_SOURCES))
+OBJECTS += $(BACKEND_OBJECTS)
 SOLVER_OBJECTS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SOLVER_SOURCES))
 HEADERS := $(wildcard include/babelsim/*.h)
 TEST_SUPPORT_HEADERS := $(wildcard tests/support/*.h)
@@ -157,9 +129,10 @@ $(PETSC_READY):
 	@exit 1
 endif
 
-# All objects wait for a usable installation; a rebuilt dependency also
-# invalidates old objects even when a generated include is no longer present.
-$(OBJECTS) $(SOLVER_OBJECTS): $(PETSC_READY)
+# Only PETSc implementation files and its direct API test need PETSc headers.
+PETSC_OBJECTS := $(patsubst %.cpp,$(BUILD)/backend-objects/%.o,$(SELECTED_PETSC_SOURCES))
+$(PETSC_OBJECTS) $(BUILD)/petsc_backend_test: private CPPFLAGS += $(PETSC_CFLAGS)
+$(PETSC_OBJECTS) $(BUILD)/petsc_backend_test: $(PETSC_READY)
 
 petsc: $(PETSC_READY)
 
@@ -176,10 +149,22 @@ debug:
 
 # 目录依赖使删除/新增 Solver 文件后也会重新归档，避免残留旧模块。
 PHYSICS_DIRECTORIES := src/physics $(wildcard src/physics/*/)
-$(LIB): $(OBJECTS) $(PHYSICS_DIRECTORIES) Makefile
+# Switching backends in an existing BUILD must also replace the archive members.
+.PHONY: FORCE
+$(BUILD)/.backend-sources: FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' $(BACKEND_SOURCES) > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@$(RM) $@.tmp
+
+$(LIB): $(OBJECTS) $(FRAMEWORK_DIRS) $(PHYSICS_DIRECTORIES) $(BUILD)/.backend-sources Makefile
 	@mkdir -p $(dir $@)
 	$(RM) $@
 	$(AR) rcs $@ $(OBJECTS)
+
+$(BUILD)/backend-objects/%.o: %.cpp Makefile
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/%.o: src/%.cpp Makefile
 	@mkdir -p $(dir $@)
@@ -206,6 +191,14 @@ $(BUILD)/parallel_channel_test: tests/parallel_channel_test.cpp tests/test_util.
 $(BUILD)/parallel_cavity_3d_test: tests/parallel_cavity_3d_test.cpp tests/test_util.h $(HEADERS) $(LIB)
 	@mkdir -p $(dir $@)
 	+$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $< $(LIB) $(LDLIBS) -o $@
+
+$(BUILD)/backend_interface_test: tests/backend_interface_test.cpp tests/support/recording_backend.cpp tests/test_util.h $(TEST_SUPPORT_HEADERS) $(HEADERS) $(LIB)
+	+$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $(filter %.cpp,$^) $(LIB) $(LDLIBS) -o $@
+
+test-backend:
+	$(MAKE) BUILD=$(BUILD)/recording PETSC_DIR=$(abspath $(BUILD))/no-petsc \
+	    COMPUTE_BACKEND_SOURCES=tests/support/recording_backend.cpp $(BUILD)/recording/babelsim-solve
+	python3 tests/recording_cli_test.py $(BUILD)/recording/babelsim-solve
 
 test-architecture:
 	python3 tests/architecture_test.py
@@ -247,6 +240,9 @@ test-full:
 	$(MAKE) test
 	$(MAKE) test-workflow
 	$(MAKE) test-external
+	$(MAKE) test-backend
+	$(MAKE) test-descriptions
+	$(MAKE) test-piso-coupling
 	$(MAKE) test-rans
 	$(MAKE) test-scalar-time
 	$(MAKE) test-simple-parallel
@@ -324,7 +320,7 @@ validate: test validate-cavity validate-poiseuille
 clean:
 	python3 dependencies/build_petsc.py $(PETSC_BUILD_ARGS) --clean
 
-.PHONY: all petsc petsc-check debug test test-full test-architecture test-external test-workflow test-rans test-scalar-time test-descriptions test-simple-parallel test-mpi test-mpi-heat test-mpi-poiseuille postprocess-mpi-poiseuille \
+.PHONY: all petsc petsc-check debug test test-full test-backend test-piso-coupling test-architecture test-external test-workflow test-rans test-scalar-time test-descriptions test-simple-parallel test-mpi test-mpi-heat test-mpi-poiseuille postprocess-mpi-poiseuille \
 	validate validate-cavity validate-poiseuille clean
 
 -include $(OBJECTS:.o=.d) $(SOLVER_OBJECTS:.o=.d)

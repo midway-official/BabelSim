@@ -1,4 +1,4 @@
-#include "internal/petsc_assembly_plan.h"
+#include "backend/petsc_assembly_plan.h"
 
 #include "internal/mesh_access.h"
 

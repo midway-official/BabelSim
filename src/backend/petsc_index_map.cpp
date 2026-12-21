@@ -1,7 +1,7 @@
-#include "internal/petsc_index_map.h"
+#include "backend/petsc_index_map.h"
 
 #include "internal/mesh_access.h"
-#include "babelsim/mpi_support.h"
+#include "parallel/mpi_support.h"
 
 #include <algorithm>
 #include <climits>

@@ -46,7 +46,7 @@ python3 docs/examples/verify_examples.py --output build/tutorial-validation
 
 检查依赖来源为本包，库生成在当前 build/petsc，正式应用与示例都能运行。交付检查不要求 .git 或可选 archive 目录，适用于解压后的源码包。按报告核对串行/MPI 数据、导出文件及错误路径。安装脚本另可直接 `./dependencies/install.sh` 检查并安装缺少系统依赖后构建。
 
-需要验收完整框架行为时，按[测试矩阵](../developer-guide/verification.md)顺序运行 test-full 和额外 PISO 耦合组。教程通过、完整回归通过与物理基准通过分别记录，不合并为单个“全部正确”的声明。
+需要验收完整框架行为时，按[测试矩阵](../developer-guide/verification.md)运行 test-full，其中包含 PISO 耦合组。教程通过、完整回归通过与物理基准通过分别记录。
 
 ## 搬迁与运行库
 

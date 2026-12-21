@@ -2,8 +2,8 @@
 #include "babelsim/equ.h"
 #include "babelsim/geometry.h"
 #include "babelsim/numerics_io.h"
-#include "babelsim/operators.h"
-#include "babelsim/runtime.h"
+#include "discretization/operators.h"
+#include "runtime/runtime.h"
 #include "internal/field_access.h"
 #include "test_util.h"
 #include <filesystem>

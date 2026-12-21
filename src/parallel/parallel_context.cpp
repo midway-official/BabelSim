@@ -1,5 +1,5 @@
-#include "babelsim/parallel.h"
-#include "babelsim/mpi_support.h"
+#include "parallel/parallel.h"
+#include "parallel/mpi_support.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -29,6 +29,18 @@ void requireCollectiveContext(const ParallelContext& parallel, const char* opera
 }
 
 } // namespace
+
+ParallelContext ParallelContext::active() {
+    int initialized = 0;
+    detail::checkMpi(MPI_Initialized(&initialized), "MPI_Initialized");
+    if (!initialized)
+        return {};
+    int finalized = 0;
+    detail::checkMpi(MPI_Finalized(&finalized), "MPI_Finalized");
+    if (finalized)
+        throw std::logic_error("cannot create parallel context after MPI_Finalize");
+    return ParallelContext::world();
+}
 
 ParallelContext ParallelContext::world(MPI_Comm communicator_value) {
     requireCommunicator(communicator_value, "ParallelContext::world");

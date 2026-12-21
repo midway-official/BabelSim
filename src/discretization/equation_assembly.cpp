@@ -1,9 +1,12 @@
-#include "babelsim/operators.h"
+#include "discretization/operators.h"
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
 #include "operator_support.h"
 
+#include "babelsim/time_discretization.h"
+
 #include <cmath>
+#include <type_traits>
 #include <optional>
 #include <stdexcept>
 
@@ -16,6 +19,7 @@ void requireEquation(const DiscreteEquation<T>& equation, const Mesh& mesh) {
     if (equation.mesh != &mesh) {
         throw std::invalid_argument("equation and field use different meshes");
     }
+    equation.validateStorage();
 }
 
 template <typename T>
@@ -27,7 +31,7 @@ void addConvectionImpl(DiscreteEquation<T>& equation, const ScalarField& face_fl
     requireEquation(equation, mesh);
     requireField(face_flux, mesh, FieldLocation::Face, "face flux");
     requireField(transported, mesh, FieldLocation::Cell, "transported");
-    const_cast<Field<T>&>(transported).setBoundaryFlux(face_flux);
+    detail::FieldAccess::cacheBoundaryFlux(transported, face_flux);
 
     if (interpolation_method != InterpolationMethod::Linear &&
         interpolation_method != InterpolationMethod::Corrected) {
@@ -137,80 +141,6 @@ void addConvectionImpl(DiscreteEquation<T>& equation, const ScalarField& face_fl
                                  boundaryFaceValue(transported, face, integrated_flux);
             equation.source[static_cast<std::size_t>(owner)] -= integrated_flux * correction;
         }
-    }
-}
-
-template <typename T>
-void requireTimeHistory(const Mesh& mesh, TimeMethod method, const Field<T>* older) {
-    if (method == TimeMethod::BDF2) {
-        if (older == nullptr) {
-            throw std::invalid_argument("BDF2 requires two previous fields");
-        }
-        requireField(*older, mesh, FieldLocation::Cell, "older");
-    } else if (method != TimeMethod::Euler) {
-        throw std::invalid_argument("unsupported time method");
-    }
-}
-
-template <typename T>
-void addCellTimeDerivative(DiscreteEquation<T>& equation, Index cell, double coefficient,
-                           const Field<T>& previous, TimeMethod method, const Field<T>* older) {
-    const auto c = static_cast<std::size_t>(cell);
-    // coefficient is capacity * volume / dt. Keep the same arithmetic order
-    // for a constant capacity and a cell field, including the BDF2 RHS.
-    if (method == TimeMethod::Euler) {
-        equation.diagonal[c] += coefficient;
-        equation.source[c] += coefficient * detail::fieldData(previous)[cell];
-    } else {
-        equation.diagonal[c] += 1.5 * coefficient;
-        equation.source[c] += coefficient * (2.0 * detail::fieldData(previous)[cell] -
-                                             0.5 * detail::fieldData(*older)[cell]);
-    }
-}
-
-template <typename T>
-void addTimeDerivativeImpl(DiscreteEquation<T>& equation, const Field<T>& previous, double dt,
-                           double density, TimeMethod method, const Field<T>* older) {
-    const Mesh& mesh = previous.mesh();
-    requireEquation(equation, mesh);
-    requireField(previous, mesh, FieldLocation::Cell, "previous");
-    if (method == TimeMethod::Steady) {
-        return;
-    }
-    if (!(dt > 0.0) || !(density > 0.0) || !std::isfinite(dt) || !std::isfinite(density)) {
-        throw std::invalid_argument("time step and density must be positive and finite");
-    }
-    requireTimeHistory(mesh, method, older);
-    for (Index cell : detail::meshData(mesh).owned_cells) {
-        const auto c = static_cast<std::size_t>(cell);
-        const double coefficient = density * detail::meshData(mesh).cell_volumes[c] / dt;
-        addCellTimeDerivative(equation, cell, coefficient, previous, method, older);
-    }
-}
-
-template <typename T>
-void addFieldTimeDerivativeImpl(DiscreteEquation<T>& equation, const Field<T>& previous, double dt,
-                                const ScalarField& capacity, TimeMethod method,
-                                const Field<T>* older) {
-    const Mesh& mesh = previous.mesh();
-    requireEquation(equation, mesh);
-    requireField(previous, mesh, FieldLocation::Cell, "previous");
-    requireField(capacity, mesh, FieldLocation::Cell, "time coefficient");
-    if (method == TimeMethod::Steady)
-        return;
-    if (!(dt > 0.0) || !std::isfinite(dt)) {
-        throw std::invalid_argument("time step must be positive and finite");
-    }
-    requireTimeHistory(mesh, method, older);
-    for (Index cell : detail::meshData(mesh).owned_cells) {
-        const std::size_t index = static_cast<std::size_t>(cell);
-        if (!(detail::fieldData(capacity)[cell] > 0.0) ||
-            !std::isfinite(detail::fieldData(capacity)[cell])) {
-            throw std::invalid_argument("time coefficient must be positive and finite");
-        }
-        const double coefficient =
-            detail::fieldData(capacity)[cell] * detail::meshData(mesh).cell_volumes[index] / dt;
-        addCellTimeDerivative(equation, cell, coefficient, previous, method, older);
     }
 }
 
@@ -449,25 +379,63 @@ void addDiffusion(VectorDiscreteEquation& equation, const ScalarField& face_diff
                        diffusion_method);
 }
 
-void addTimeDerivative(ScalarDiscreteEquation& equation, const ScalarField& previous, double dt,
-                       double density, TimeMethod method, const ScalarField* older) {
-    addTimeDerivativeImpl(equation, previous, dt, density, method, older);
+template <class T, class Capacity>
+void assembleTime(DiscreteEquation<T>& equation, const Field<T>& previous, const Capacity& capacity,
+                  time::Weights weights, const Field<T>* older) {
+    const auto& mesh = previous.mesh();
+    requireEquation(equation, mesh);
+    requireField(previous, mesh, FieldLocation::Cell, "previous");
+    if constexpr (!std::is_same_v<Capacity, double>)
+        requireField(capacity, mesh, FieldLocation::Cell, "time capacity");
+    if (weights.method == TimeMethod::Steady)
+        return;
+    if (weights.method == TimeMethod::BDF2) {
+        if (!older)
+            throw std::invalid_argument("BDF2 requires two previous fields");
+        requireField(*older, mesh, FieldLocation::Cell, "older");
+    }
+    const auto* old = detail::fieldData(previous);
+    for (Index cell : detail::meshData(mesh).owned_cells) {
+        double c;
+        if constexpr (std::is_same_v<Capacity, double>)
+            c = capacity;
+        else
+            c = detail::fieldData(capacity)[cell];
+        if (!(c > 0) || !std::isfinite(c))
+            throw std::invalid_argument("time capacity must be positive and finite");
+        const double volume_capacity = c * mesh.cellVolume(cell);
+        equation.diagonal[cell] += volume_capacity * weights.current;
+        equation.source[cell] += volume_capacity * weights.previous * old[cell];
+        if (weights.older != 0)
+            equation.source[cell] +=
+                volume_capacity * weights.older * detail::fieldData(*older)[cell];
+    }
 }
 
-void addTimeDerivative(ScalarDiscreteEquation& equation, const ScalarField& previous, double dt,
-                       const ScalarField& volumetric_capacity, TimeMethod method,
-                       const ScalarField* older) {
-    addFieldTimeDerivativeImpl(equation, previous, dt, volumetric_capacity, method, older);
-}
+template void assembleTime(ScalarDiscreteEquation&, const ScalarField&, const double&,
+                           time::Weights, const ScalarField*);
+template void assembleTime(ScalarDiscreteEquation&, const ScalarField&, const ScalarField&,
+                           time::Weights, const ScalarField*);
+template void assembleTime(VectorDiscreteEquation&, const VectorField&, const double&,
+                           time::Weights, const VectorField*);
+template void assembleTime(VectorDiscreteEquation&, const VectorField&, const ScalarField&,
+                           time::Weights, const VectorField*);
 
-void addTimeDerivative(VectorDiscreteEquation& equation, const VectorField& previous, double dt,
-                       const ScalarField& density, TimeMethod method, const VectorField* older) {
-    addFieldTimeDerivativeImpl(equation, previous, dt, density, method, older);
+template <class T, class Capacity>
+void addTimeDerivative(DiscreteEquation<T>& equation, const Field<T>& previous, double dt,
+                       const Capacity& capacity, TimeMethod method, const Field<T>* older,
+                       double previous_dt) {
+    // Explicit BDF2 requires both levels. Omitted previous_dt denotes a uniform step.
+    const auto weights = time::weights(method, dt, previous_dt == 0 ? dt : previous_dt, 2);
+    assembleTime(equation, previous, capacity, weights, older);
 }
-
-void addTimeDerivative(VectorDiscreteEquation& equation, const VectorField& previous, double dt,
-                       double density, TimeMethod method, const VectorField* older) {
-    addTimeDerivativeImpl(equation, previous, dt, density, method, older);
-}
+template void addTimeDerivative(ScalarDiscreteEquation&, const ScalarField&, double, const double&,
+                                TimeMethod, const ScalarField*, double);
+template void addTimeDerivative(ScalarDiscreteEquation&, const ScalarField&, double,
+                                const ScalarField&, TimeMethod, const ScalarField*, double);
+template void addTimeDerivative(VectorDiscreteEquation&, const VectorField&, double, const double&,
+                                TimeMethod, const VectorField*, double);
+template void addTimeDerivative(VectorDiscreteEquation&, const VectorField&, double,
+                                const ScalarField&, TimeMethod, const VectorField*, double);
 
 } // namespace babelsim

@@ -99,26 +99,6 @@ normsL2(std::initializer_list<std::reference_wrapper<const VectorField>> fields)
     return reduceNorms(fields);
 }
 
-void add(const ScalarField& increment, ScalarField& target, FaceRegion region) {
-    if (&increment.mesh() != &target.mesh() || target.location() != FieldLocation::Face ||
-        increment.location() != FieldLocation::Face ||
-        &target.mesh() != &detail::execution().mesh())
-        throw std::invalid_argument("face increment requires matching run mesh face fields");
-    if (region != FaceRegion::All && region != FaceRegion::Interior)
-        throw std::invalid_argument("invalid face region");
-    auto& backend = detail::execution().backend();
-    backend.synchronize(const_cast<ScalarField&>(increment));
-    for (Index face : detail::meshData(target.mesh()).owned_faces) {
-        if (region == FaceRegion::Interior && target.mesh().boundaryFace(face))
-            continue;
-        detail::fieldData(target)[face] += detail::fieldData(increment)[face];
-    }
-    backend.synchronize(target);
-}
-void subtract(const ScalarField& increment, ScalarField& target, FaceRegion region) {
-    const auto negative = -increment;
-    add(negative, target, region);
-}
 void subtract(const ScalarField& coefficient, const VectorField& gradient, VectorField& target) {
     target.addProduct(-1.0, coefficient, gradient);
     detail::execution().backend().synchronize(target);

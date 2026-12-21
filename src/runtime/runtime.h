@@ -7,6 +7,7 @@
 #include <memory>
 
 namespace babelsim {
+struct ParallelContext;
 namespace monitor { class Reporter; }
 struct RuntimeControl {
     Methods methods;
@@ -58,7 +59,7 @@ private:
     // 性能快照属于 Case/Application 生命周期观测，不是 Physics Solver API。
     friend class Case;
     PerformanceCounters performance() const;
-    explicit RunTime(const Mesh& mesh, RuntimeControl control);
+    RunTime(const Mesh& mesh, RuntimeControl control, ParallelContext parallel);
     struct Implementation;
     std::unique_ptr<Implementation> m_implementation;
     friend detail::FvmExecution& detail::execution();

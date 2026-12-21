@@ -1,7 +1,7 @@
 #pragma once
 
 #include "babelsim/mesh.h"
-#include "babelsim/parallel.h"
+#include "parallel/parallel.h"
 
 #include <petscsys.h>
 

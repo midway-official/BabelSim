@@ -1,4 +1,4 @@
-#include "internal/mesh_partition.h"
+#include "parallel/mesh_partition.h"
 #include "internal/mesh_access.h"
 
 #ifdef BABELSIM_USE_METIS

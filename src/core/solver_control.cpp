@@ -29,7 +29,7 @@ void LinearSolverConfig::validate() const {
     case PreconditionerType::Jacobi:
         break;
     default:
-        throw std::invalid_argument("unsupported PETSc preconditioner type");
+        throw std::invalid_argument("unsupported preconditioner type");
     }
     if (preconditioner == PreconditionerType::GAMG &&
         (amg_max_levels <= 0 || amg_coarse_size <= 0 || amg_smoothing_steps <= 0)) {

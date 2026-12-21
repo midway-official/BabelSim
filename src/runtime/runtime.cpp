@@ -1,6 +1,5 @@
-#include "babelsim/runtime.h"
-#include "babelsim/mpi_support.h"
-#include "babelsim/parallel.h"
+#include "runtime/runtime.h"
+#include "parallel/parallel.h"
 #include "internal/compute_backend.h"
 #include "internal/fvm_execution.h"
 
@@ -41,20 +40,10 @@ void RuntimeControl::validate() const {
         throw std::invalid_argument("time interval contains too many steps");
 }
 
-RunTime::RunTime(const Mesh& mesh, RuntimeControl control) : m_implementation(nullptr) {
+RunTime::RunTime(const Mesh& mesh, RuntimeControl control, ParallelContext parallel) {
     if (active_run_time != nullptr) {
         throw std::logic_error(
             "only one RunTime may be active in a solver thread; destroy the previous run first");
-    }
-    int initialized = 0;
-    detail::checkMpi(MPI_Initialized(&initialized), "MPI_Initialized");
-    ParallelContext parallel;
-    if (initialized != 0) {
-        int finalized = 0;
-        detail::checkMpi(MPI_Finalized(&finalized), "MPI_Finalized");
-        if (finalized != 0)
-            throw std::logic_error("cannot create RunTime after MPI_Finalize");
-        parallel = ParallelContext::world();
     }
     control.validate();
     m_implementation = std::make_unique<Implementation>(mesh, std::move(control), parallel);
@@ -64,7 +53,7 @@ RunTime::RunTime(const Mesh& mesh, RuntimeControl control) : m_implementation(nu
 }
 
 RunTime RunTime::forMesh(const Mesh& mesh, RuntimeControl control) {
-    return RunTime(mesh, std::move(control));
+    return RunTime(mesh, std::move(control), ParallelContext::active());
 }
 
 RunTime::~RunTime() {
@@ -170,6 +159,13 @@ bool RunTime::loop() {
     state.current_time = next >= control.end_time - tolerance ? control.end_time : next;
     ++state.current_step;
     return true;
+}
+
+const Methods& numericalMethods() {
+    return RunTime::current().methods();
+}
+bool primaryProcess() {
+    return RunTime::current().primary();
 }
 
 detail::FvmExecution& detail::execution() {

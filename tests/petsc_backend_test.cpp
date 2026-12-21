@@ -1,10 +1,11 @@
 #include "internal/compute_backend.h"
 #include "internal/field_access.h"
 #include "internal/mesh_access.h"
-#include "internal/petsc_session.h"
+#include "backend/petsc_session.h"
+#include "internal/backend_session.h"
 
-#include "babelsim/parallel.h"
-#include "babelsim/mpi_support.h"
+#include "parallel/parallel.h"
+#include "parallel/mpi_support.h"
 
 #include "test_util.h"
 
@@ -442,7 +443,7 @@ int main(int argc, char** argv) {
                       << " iterations=" << counters.krylov_iterations << '\n';
         backend.reset();
         split_backend.reset();
-        detail::finalizePetscSession();
+        detail::finalizeBackendSession();
     } catch (const std::exception& error) {
         std::cerr << "petsc_backend_test: " << error.what() << '\n';
         MPI_Abort(MPI_COMM_WORLD, 1);

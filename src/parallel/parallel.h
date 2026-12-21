@@ -6,7 +6,7 @@
 
 #include <array>
 #include <cstddef>
-#include <filesystem>
+#include <functional>
 #include <stdexcept>
 #include <vector>
 
@@ -18,6 +18,7 @@ struct ParallelContext {
     int rank = 0;
     int size = 1;
 
+    static ParallelContext active();
     static ParallelContext world(MPI_Comm communicator = MPI_COMM_WORLD);
     bool distributed() const { return size > 1; }
     void validate() const;
@@ -36,12 +37,9 @@ Mesh decompose(
     const ParallelContext& parallel,
     Index ghost_layers = 3);
 
-// 并行读取原生网格：rank 0 负责磁盘读取，分区细节完全留在 Parallel 层；
-// 返回值始终是当前 rank 的局部 Mesh。串行时退化为 readMeshFile。
-Mesh readDistributedMesh(
-    const std::filesystem::path& path,
-    const ParallelContext& parallel,
-    Index ghost_layers = 3);
+// 只在 rank 0 同步调用一次网格提供者，将构造错误和局部分区分发给所有 rank。
+Mesh distributeMesh(const ParallelContext& parallel, Index ghost_layers,
+                    const std::function<Mesh()>& load_root);
 
 template <typename T>
 void copyBoundaryConditions(const Field<T>& global, Field<T>& local) {
@@ -78,9 +76,9 @@ public:
     // static property of the mesh partition and is safe to query in counters.
     std::size_t plannedBytes(
         std::size_t components, bool first_layer = false, bool faces = false) const;
-    void exchange(ScalarField& field);
-    void exchange(VectorField& field);
-    void exchange(TensorField& field);
+    void exchange(const ScalarField& field);
+    void exchange(const VectorField& field);
+    void exchange(const TensorField& field);
 
 private:
     struct ExchangePlan {

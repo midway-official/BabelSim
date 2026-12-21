@@ -2,9 +2,15 @@
 
 #include "babelsim/field.h"
 
+namespace babelsim { class HaloExchange; }
+
 namespace babelsim::detail {
 // 存储维护接口，不安装到 Solver SDK。它只提供热路径所需的借用视图，不改变容量。
 struct FieldAccess {
+    template <typename T>
+    static void cacheBoundaryFlux(const Field<T>& field, const ScalarField& flux) {
+        field.cacheBoundaryFlux(flux);
+    }
     template <typename T>
     static bool hasBoundaryFlux(const Field<T>& field) {
         return !field.m_boundary_flux.empty();
@@ -50,8 +56,16 @@ struct FieldAccess {
         return field.m_halo_valid;
     }
     template <typename T>
-    static void markHaloValid(Field<T>& field) {
+    static void markHaloValid(const Field<T>& field) {
         field.m_halo_valid = true;
+    }
+
+private:
+    friend class babelsim::HaloExchange;
+    template <typename T>
+    static T* haloBuffer(const Field<T>& field) {
+        field.m_halo_valid = false;
+        return field.m_values.data();
     }
 };
 template <typename T>
@@ -71,7 +85,7 @@ bool haloValid(const Field<T>& field) {
     return FieldAccess::haloValid(field);
 }
 template <typename T>
-void markHaloValid(Field<T>& field) {
+void markHaloValid(const Field<T>& field) {
     FieldAccess::markHaloValid(field);
 }
 } // babelsim::detail 命名空间

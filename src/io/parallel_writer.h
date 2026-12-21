@@ -1,6 +1,6 @@
 #pragma once
 
-#include "babelsim/parallel.h"
+#include "parallel/parallel.h"
 #include "babelsim/result.h"
 
 #include <filesystem>
@@ -8,6 +8,8 @@
 #include <vector>
 
 namespace babelsim {
+
+void ensureOutputDirectory(const std::filesystem::path& directory, const ParallelContext& parallel);
 
 // 每个进程仅在 <time>/rank-0000/ 下写出自己拥有的实体；独立后处理器按全局 ID
 // 合并这些文件。

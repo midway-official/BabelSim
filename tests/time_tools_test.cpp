@@ -1,7 +1,7 @@
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
 #include "babelsim/history.h"
-#include "babelsim/runtime.h"
+#include "runtime/runtime.h"
 #include "babelsim/time_discretization.h"
 #include "babelsim/time_step.h"
 #include "internal/boundary_evaluation.h"
@@ -63,6 +63,15 @@ void checkWeightsAndPrediction() {
     auto runtime = RunTime::forMesh(mesh, settings);
     ScalarField x(mesh, FieldLocation::Cell, "x", 1.0);
     x.boundary("minus_x") = fixedValue(11.0);
+    ScalarField other(mesh, FieldLocation::Cell, "other", 9.0);
+    time::HistoryGroup group;
+    auto& otherHistory = group.addHistory(other);
+    group.save(0.2);
+    auto xEquation = testEquation(x);
+    rejects([&] { equ::ddt(xEquation, 1.0, otherHistory); },
+            "ddt accepted another unknown's group history on the same mesh");
+    rejects([&] { equ::ddt(xEquation, 1.0, x, 0.2, TimeMethod::BDF2); },
+            "explicit BDF2 accepted a missing older field");
     auto history = time::history(x);
     rejects([&] { (void)time::weights(TimeMethod::BDF2, history); }, "unsaved history accepted");
     history.save(x, 0.2);

@@ -1,5 +1,5 @@
 #include "babelsim/monitor.h"
-#include "babelsim/runtime.h"
+#include "runtime/runtime.h"
 #include "test_util.h"
 #include <iostream>
 #include <sstream>

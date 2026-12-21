@@ -1,6 +1,6 @@
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
-#include "babelsim/parallel_writer.h"
+#include "io/parallel_writer.h"
 
 #include <fstream>
 #include <iomanip>
@@ -9,6 +9,20 @@
 #include <vector>
 
 namespace babelsim {
+
+void ensureOutputDirectory(const std::filesystem::path& directory, const ParallelContext& parallel) {
+    int error = 0;
+    if (parallel.rank == 0) {
+        std::error_code code;
+        std::filesystem::create_directories(directory, code);
+        error = code ? 1 : 0;
+    }
+    if (parallel.maximum(error) != 0) {
+        throw std::runtime_error("cannot create result directory: " + directory.string());
+    }
+    parallel.barrier();
+}
+
 namespace {
 
 std::filesystem::path rankDirectory(const std::filesystem::path& time_directory, int rank) {
@@ -18,16 +32,7 @@ std::filesystem::path rankDirectory(const std::filesystem::path& time_directory,
 }
 
 void ensureDirectory(const std::filesystem::path& time_directory, const ParallelContext& parallel) {
-    int error = 0;
-    if (parallel.rank == 0) {
-        std::error_code code;
-        std::filesystem::create_directories(time_directory, code);
-        error = code ? 1 : 0;
-    }
-    if (parallel.maximum(error) != 0) {
-        throw std::runtime_error("cannot create result directory: " + time_directory.string());
-    }
-    parallel.barrier();
+    ensureOutputDirectory(time_directory, parallel);
     std::error_code code;
     std::filesystem::create_directories(rankDirectory(time_directory, parallel.rank), code);
     if (parallel.maximum(code ? 1 : 0) != 0) {

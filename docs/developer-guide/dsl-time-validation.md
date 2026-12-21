@@ -31,7 +31,7 @@
 | 空行 | 664 | 678 | +14 |
 | 纯注释行 | 179 | 185 | +6 |
 
-新增的两个实现文件为 `src/io/model_description.cpp` 和 `src/io/time_step.cpp`。新增框架能力超过本轮精简的减少量，因此总体代码量增加。
+该历史轮次新增的两个实现文件为 `src/io/model_description.cpp` 和 `src/io/time_step.cpp`。后者在八层架构整理后迁至 `src/runtime/time_step.cpp`。新增框架能力超过该轮精简的减少量，因此表中总体代码量增加。
 
 | 目录 | 文件数 | 总行数 | 代码行 |
 | --- | ---: | ---: | ---: |

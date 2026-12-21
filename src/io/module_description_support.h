@@ -4,8 +4,11 @@
 
 namespace babelsim::detail::module_description {
 
+void validateModuleCompatibility(const Case&, const ModuleDescription&);
+ModuleParameters prepareModuleConfiguration(const Case&, const ModuleDescription&);
+
 // Private vocabulary and value checks shared by the schema validator, text
-// renderers and tutorial writer. They do not read a Case or mutate a registry.
+// renderers and tutorial writer.
 const char* dictionaryName(ParameterDictionary dictionary);
 const char* typeName(ParameterType type);
 const char* fieldRoleName(FieldRole role);

@@ -1,9 +1,9 @@
 #include "internal/mesh_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "internal/field_access.h"
 #include "babelsim/equ.h"
-#include "babelsim/parallel.h"
-#include "babelsim/runtime.h"
+#include "parallel/parallel.h"
+#include "runtime/runtime.h"
 
 #include "test_util.h"
 
@@ -56,6 +56,6 @@ int main(int argc, char* argv[]) {
         MPI_Abort(MPI_COMM_WORLD, 1);
         return 1;
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     MPI_Finalize();
 }

@@ -1,6 +1,6 @@
 #include "babelsim/equ.h"
 #include "babelsim/geometry.h"
-#include "babelsim/runtime.h"
+#include "runtime/runtime.h"
 #include "internal/field_access.h"
 #include "test_util.h"
 #include <iostream>

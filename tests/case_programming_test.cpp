@@ -1,8 +1,8 @@
 #include "internal/field_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "babelsim/case.h"
 #include "babelsim/application.h"
-#include "babelsim/mpi_support.h"
+#include "parallel/mpi_support.h"
 #include "test_util.h"
 #include <iostream>
 
@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
         std::cerr << error.what() << '\n';
         babelsim::detail::checkMpi(MPI_Abort(MPI_COMM_WORLD, 1), "MPI_Abort");
     }
-    babelsim::detail::finalizePetscSession();
+    babelsim::detail::finalizeBackendSession();
     babelsim::detail::checkMpi(MPI_Finalize(), "MPI_Finalize");
     return result;
 }

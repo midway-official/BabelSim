@@ -1,7 +1,7 @@
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
 #include "babelsim/mesh.h"
-#include "babelsim/operators.h"
+#include "discretization/operators.h"
 
 #include "test_util.h"
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "babelsim/discrete_equation.h"
-#include "internal/petsc_index_map.h"
+#include "internal/discrete_equation.h"
+#include "backend/petsc_index_map.h"
 
 #include <petscmat.h>
 

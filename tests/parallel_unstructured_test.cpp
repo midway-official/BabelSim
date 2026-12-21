@@ -1,7 +1,7 @@
 #include "internal/field_access.h"
 #include "internal/mesh_access.h"
-#include "internal/petsc_session.h"
-#include "babelsim/parallel.h"
+#include "internal/backend_session.h"
+#include "parallel/parallel.h"
 
 #include "test_util.h"
 
@@ -75,6 +75,6 @@ int main(int argc, char* argv[]) {
         std::cerr << "parallel_unstructured_test: " << error.what() << '\n';
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     MPI_Finalize();
 }

@@ -286,13 +286,17 @@ public:
     // inletOutlet 是依赖面通量符号的混合数学约束。保存求值上下文的快照；
     // eqn 的对流项自动提供它，独立数学操作也可由调用者显式设置。
     void setBoundaryFlux(const Field<double>& flux) {
+        cacheBoundaryFlux(flux);
+    }
+
+private:
+    void cacheBoundaryFlux(const Field<double>& flux) const {
         if (m_location != FieldLocation::Cell || &flux.mesh() != m_mesh ||
             flux.location() != FieldLocation::Face)
             throw std::invalid_argument("boundary flux must be a face field on the same mesh");
         m_boundary_flux = flux.m_values;
     }
 
-private:
     BoundaryCondition<T> faceCondition(Index face,
         double outward_flux = std::numeric_limits<double>::quiet_NaN()) const {
         if (!m_mesh->boundaryFace(face)) throw std::invalid_argument("expected boundary face");
@@ -375,13 +379,15 @@ private:
     const Mesh* m_mesh;
     FieldLocation m_location;
     std::string m_name;
-    std::vector<T> m_values;
+    // Owned values and the ghost cache share one contiguous allocation.
+    // Only halo exchange can refresh ghost entries through a const field.
+    mutable std::vector<T> m_values;
     std::vector<BoundaryCondition<T>> m_boundaries;
     bool m_calculated_boundary = false;
     std::vector<T> m_boundary_trace;
-    std::vector<double> m_boundary_flux;
+    mutable std::vector<double> m_boundary_flux;
     // 仅由 Field 与计算后端维护。Solver 看见的仍是完整数学场，不接触 ghost 状态。
-    bool m_halo_valid = false;
+    mutable bool m_halo_valid = false;
 };
 
 using ScalarField = Field<double>;

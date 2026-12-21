@@ -88,6 +88,6 @@ python3 docs/examples/verify_examples.py --output build/tutorial-validation
 make test-architecture
 ```
 
-需要完整框架验收时，按 [测试矩阵](docs/developer-guide/verification.md)执行 `make test-full` 与额外 `make test-piso-coupling`；物理基准另有方腔和通道入口。构建、回归、数值推进完成与物理验证分别记录。
+需要完整框架验收时，按 [测试矩阵](docs/developer-guide/verification.md)执行 `make test-full`，其中包含 PISO 耦合组。物理基准提供方腔和通道入口。构建、回归、数值推进完成与物理验证分别记录。
 
 BabelSim 采用 [MIT License](LICENSE)，依赖遵循各自附带许可。源码来源与分发文件见 [dependencies](dependencies/README.md)。

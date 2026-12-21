@@ -1,6 +1,6 @@
 #include "internal/field_access.h"
 #include "support/simple_reference.h"
-#include "babelsim/runtime.h"
+#include "runtime/runtime.h"
 
 #include "test_util.h"
 

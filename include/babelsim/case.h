@@ -150,6 +150,8 @@ public:
     PerformanceCounters localPerformance() const;
 
 private:
+    void prepareSolver(const ModuleDescription&);
+    friend int runApplication(int argc, char* argv[], void (*onError)(const char*));
     template<class T, class Terms> EquationControl bindEquationControl(const std::string&,
         const Field<T>&, const Terms&, const std::string& expectedUnknown = {}) const;
     void bindEquationIdentity(const std::string&, const void*, bool, const std::vector<std::string>&) const;

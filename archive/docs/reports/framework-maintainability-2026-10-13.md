@@ -16,8 +16,8 @@
 | 显式计算和装配各自包含面采样规则 | [operator_support.h](../../../src/discretization/operator_support.h) | 真正共用的短函数保留 inline；通信由后端完成 |
 | 标量/向量梯度重复构造最小二乘边界样本，常量/场容量重复时间项公式 | `leastSquaresSample`、`addCellTimeDerivative` | 右端和结果写回清晰可见；Euler/BDF2 公式及各自容量检查保留 |
 | 网格构造和长串校验交织 | [mesh.cpp](../../../src/core/mesh.cpp)、[mesh_validation.cpp](../../../src/core/mesh_validation.cpp) | 几何计算分阶段；长度检查先于数组访问，失败次序与校验临时容器的生命周期保留 |
-| Case 初始化检查嵌套较深，字段名字和初始化来源分开存储 | [case.cpp](../../../src/io/case.cpp) | `FieldRecord` 将名字和来源放在一起；场仍由稳定的类型容器拥有 |
-| 时钟推进混入 Case 的配置、场和输出实现 | [time_step.cpp](../../../src/io/time_step.cpp) | 推进、接受、拒绝和历史恢复位于同一模块 |
+| Case 初始化检查嵌套较深，字段名字和初始化来源分开存储 | [case.cpp（现址）](../../../src/runtime/case.cpp) | `FieldRecord` 将名字和来源放在一起；场仍由稳定的类型容器拥有 |
+| 时钟推进混入 Case 的配置、场和输出实现 | [time_step.cpp（现址）](../../../src/runtime/time_step.cpp) | 推进、接受、拒绝和历史恢复位于同一模块 |
 | 模块注册、校验、描述输出和教程生成混在一个文件 | [model_description.cpp](../../../src/io/model_description.cpp)、[model_description_output.cpp](../../../src/io/model_description_output.cpp)、[case_template.cpp](../../../src/io/case_template.cpp) | 共享词汇和校验，描述和模板保持一致 |
 | PETSc 求解函数同时负责初值、残差尺度、Krylov 续算和陈旧 PC 恢复 | [petsc_linear_system.cpp](../../../src/backend/petsc_linear_system.cpp) | 暖启动仍批量归约两个范数；三次 Krylov 求解共享原预算，PC 最多再尝试一次 |
 | 分区候选使用位置含义不直观的五元组，缓存失效与迁移流程难以定位 | [mesh_partition.cpp](../../../src/parallel/mesh_partition.cpp) | 候选字段命名，比较次序和选择策略保留；队列版本与连通性缓存版本区分 |

@@ -48,6 +48,9 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     work = Path(temporary)
     # staged SDK 不含 src/、Eigen 或 MPI 头；Solver 编译阶段只需标准 C++ 编译器。
     shutil.copytree(ROOT / "include", work / "include")
+    for private_header in ("runtime", "mpi_support", "parallel", "parallel_writer",
+                           "operators", "discrete_equation"):
+        assert not (work / "include/babelsim" / (private_header + ".h")).exists()
     shutil.copy(LIBRARY, work / "libbabelsim.a")
     # 两个新头文件分别可用；math 单独求值不需要包含方程 API。
     (work / "math_api.cpp").write_text(

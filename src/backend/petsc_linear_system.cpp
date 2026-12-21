@@ -1,6 +1,6 @@
-#include "internal/petsc_linear_system.h"
+#include "backend/petsc_linear_system.h"
 
-#include "internal/petsc_session.h"
+#include "backend/petsc_session.h"
 
 #include <petscpc.h>
 #include <petscoptions.h>

@@ -1,6 +1,6 @@
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
-#include "babelsim/operators.h"
+#include "discretization/operators.h"
 #include "internal/boundary_evaluation.h"
 #include "operator_support.h"
 
@@ -232,7 +232,7 @@ void flux(const VectorField& velocity, ScalarField& face_flux, InterpolationMeth
             if (mesh.boundaryFace(face))
                 detail::fieldData(initialFlux)[face] =
                     dot(detail::fieldData(velocity)[mesh.owner(face)], mesh.faceAreaVector(face));
-        const_cast<VectorField&>(velocity).setBoundaryFlux(initialFlux);
+        detail::FieldAccess::cacheBoundaryFlux(velocity, initialFlux);
     }
     std::optional<TensorField> velocity_gradient;
     if (method == InterpolationMethod::Corrected) {

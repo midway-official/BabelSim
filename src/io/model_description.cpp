@@ -445,8 +445,8 @@ ModuleParameters readModuleParameters(const Case& problem, const ModuleDescripti
     return result;
 }
 
-void validateModuleConfiguration(const Case& problem, const ModuleDescription& description) {
-    (void)readModuleParameters(problem, description);
+void detail::module_description::validateModuleCompatibility(const Case& problem,
+                                                             const ModuleDescription& description) {
     if (!description.time_methods.empty() &&
         std::find(description.time_methods.begin(), description.time_methods.end(),
                   problem.read.methods().time) == description.time_methods.end())
@@ -457,6 +457,13 @@ void validateModuleConfiguration(const Case& problem, const ModuleDescription& d
                   problem.solver()) == description.compatible_solvers.end())
         throw std::invalid_argument("module " + description.name + " is incompatible with solver " +
                                     problem.solver());
+}
+
+ModuleParameters
+detail::module_description::prepareModuleConfiguration(const Case& problem,
+                                                       const ModuleDescription& description) {
+    auto parameters = readModuleParameters(problem, description);
+    validateModuleCompatibility(problem, description);
     for (const auto& field : description.fields) {
         if (field.initialization == FieldInitialization::File)
             checkFieldHeader(problem.definition().fields_directory / (field.name + ".field"), field,
@@ -475,6 +482,11 @@ void validateModuleConfiguration(const Case& problem, const ModuleDescription& d
                 throw std::invalid_argument(problem.read.solution().sourcePath().string() +
                                             ": missing entry " + key + "." + option);
     }
+    return parameters;
+}
+
+void validateModuleConfiguration(const Case& problem, const ModuleDescription& description) {
+    (void)detail::module_description::prepareModuleConfiguration(problem, description);
 }
 
 } // namespace babelsim

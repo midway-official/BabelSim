@@ -1,11 +1,11 @@
-#include "babelsim/runtime.h"
+#include "runtime/runtime.h"
 #include "babelsim/equ.h"
-#include "babelsim/mpi_support.h"
-#include "babelsim/parallel.h"
+#include "parallel/mpi_support.h"
+#include "parallel/parallel.h"
 #include "physics/RANS/api.h"
 #include "internal/field_access.h"
 #include "internal/mesh_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "test_util.h"
 #include <iostream>
 #include <map>
@@ -183,6 +183,6 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n'; MPI_Abort(MPI_COMM_WORLD, 1);
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     MPI_Finalize();
 }

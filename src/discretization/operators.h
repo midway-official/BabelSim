@@ -1,6 +1,6 @@
 #pragma once
 
-#include "babelsim/discrete_equation.h"
+#include "internal/discrete_equation.h"
 #include "babelsim/field.h"
 #include "babelsim/methods.h"
 
@@ -160,33 +160,16 @@ void addDiffusion(
     GradientMethod gradient_method = GradientMethod::GreenGauss,
     DiffusionMethod diffusion_method = DiffusionMethod::Corrected);
 
-void addTimeDerivative(
-    ScalarDiscreteEquation& equation,
-    const ScalarField& previous,
-    double dt,
-    double density = 1.0,
-    TimeMethod method = TimeMethod::Euler,
-    const ScalarField* older = nullptr);
-void addTimeDerivative(
-    VectorDiscreteEquation& equation,
-    const VectorField& previous,
-    double dt,
-    double density = 1.0,
-    TimeMethod method = TimeMethod::Euler,
-    const VectorField* older = nullptr);
-void addTimeDerivative(
-    ScalarDiscreteEquation& equation,
-    const ScalarField& previous,
-    double dt,
-    const ScalarField& volumetric_capacity,
-    TimeMethod method = TimeMethod::Euler,
-    const ScalarField* older = nullptr);
-void addTimeDerivative(
-    VectorDiscreteEquation& equation,
-    const VectorField& previous,
-    double dt,
-    const ScalarField& density,
-    TimeMethod method = TimeMethod::Euler,
-    const VectorField* older = nullptr);
+namespace time { struct Weights; }
 
-}  // babelsim 命名空间
+// Local time assembly is shared with the explicit-history frontend.
+template <class T, class Capacity>
+void assembleTime(DiscreteEquation<T>&, const Field<T>& previous, const Capacity&,
+                  time::Weights, const Field<T>* older);
+
+template <class T, class Capacity = double>
+void addTimeDerivative(DiscreteEquation<T>& equation, const Field<T>& previous, double dt,
+                       const Capacity& capacity = 1.0, TimeMethod method = TimeMethod::Euler,
+                       const Field<T>* older = nullptr, double previous_dt = 0.0);
+
+} // namespace babelsim

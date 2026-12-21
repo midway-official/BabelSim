@@ -15,7 +15,7 @@ bool primaryProcess();
 
 // 普通 Solver 的数学执行入口。此头文件不包含 RunTime、MPI 或离散矩阵实现。
 // 面通量在每个控制体上的守恒误差。它是通用有限体积诊断量；不可压缩 SIMPLE 将
-// 它命名为连续性残差。归约由 RunTime 完成，调用者不会接触 rank 或通信器。
+// 它命名为连续性残差。归约由 ComputeBackend 完成，调用者只需提供场。
 struct FluxBalance {
     double l1 = 0.0;
     double l2 = 0.0;

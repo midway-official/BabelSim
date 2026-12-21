@@ -1,12 +1,12 @@
 #include "internal/compute_backend.h"
 #include "internal/field_access.h"
 #include "internal/mesh_access.h"
-#include "internal/petsc_assembly_plan.h"
-#include "internal/petsc_index_map.h"
-#include "internal/petsc_linear_system.h"
-#include "internal/petsc_session.h"
+#include "backend/petsc_assembly_plan.h"
+#include "backend/petsc_index_map.h"
+#include "backend/petsc_linear_system.h"
+#include "backend/petsc_session.h"
 
-#include "babelsim/parallel.h"
+#include "parallel/parallel.h"
 
 #include <array>
 #include <chrono>
@@ -95,13 +95,13 @@ public:
             m_halo = std::make_unique<HaloExchange>(mesh, m_parallel);
     }
 
-    void synchronize(ScalarField& field) override {
+    void synchronize(const ScalarField& field) override {
         synchronizeField(field);
     }
-    void synchronize(VectorField& field) override {
+    void synchronize(const VectorField& field) override {
         synchronizeField(field);
     }
-    void synchronize(TensorField& field) override {
+    void synchronize(const TensorField& field) override {
         synchronizeField(field);
     }
     void synchronizeUpdated(ScalarField& field) override {
@@ -327,7 +327,7 @@ private:
     }
 
     template <typename T>
-    void synchronizeField(Field<T>& field, bool updatedOnAllRanks = false) {
+    void synchronizeField(const Field<T>& field, bool updatedOnAllRanks = false) {
         field.validateStorage();
         if (&field.mesh() != m_mesh ||
             (field.location() != FieldLocation::Cell && field.location() != FieldLocation::Face))

@@ -10,7 +10,14 @@ namespace babelsim::time {
 template<class T> class History {
 public:
     explicit History(const Field<T>& field): previous_(field), older_(field) {}
+    // Group-owned histories are bound to the borrowed field for their lifetime.
+    // Standalone histories can still be populated from compatible snapshots.
+    void requireBinding(const Field<T>& field) const {
+        if (bound_field_ && bound_field_ != &field)
+            throw std::invalid_argument("history belongs to a different field");
+    }
     void save(const Field<T>& field,double dt) {
+        requireBinding(field);
         if(!(dt>0) || !std::isfinite(dt)) throw std::invalid_argument("history requires positive finite dt");
         if (&field.mesh() != &previous_.mesh() || field.location() != previous_.location())
             throw std::invalid_argument("history requires its original mesh and location");
@@ -28,6 +35,7 @@ public:
         dt_=snapshot.dt_; previous_dt_=snapshot.previous_dt_; saved_=snapshot.saved_;
     }
 private:
+    const Field<T>* bound_field_ = nullptr;
     Field<T> previous_, older_;
     double dt_=0, previous_dt_=0;
     int saved_=0;
@@ -63,6 +71,7 @@ public:
     template<class T> History<T>& addHistory(Field<T>& field) {
         requireDeclaration();
         auto history = std::make_shared<History<T>>(field);
+        history->bound_field_ = &field;
         owned_.push_back(history);
         try { add(field, *history); }
         catch (...) { owned_.pop_back(); throw; }
@@ -71,6 +80,7 @@ public:
     template<class T> void add(Field<T>& field, History<T>& history) {
         requireDeclaration();
         field.validateStorage();
+        history.requireBinding(field);
         if (&field.mesh()!=&history.previous().mesh() || field.location()!=history.previous().location())
             throw std::invalid_argument("history group requires matching field/history layouts");
         requireMesh(field.mesh());

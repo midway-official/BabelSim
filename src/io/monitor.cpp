@@ -1,15 +1,9 @@
-#include "babelsim/monitor.h"
-#include "babelsim/solver.h"
-#include "babelsim/runtime.h"
+#include "monitor_writer.h"
+
 #include <iostream>
-#include <stdexcept>
 #include <type_traits>
 
-namespace babelsim::monitor {
-Reporter::Reporter(const char* name, int interval) : name_(name ? name : ""), interval_(interval) {
-    if (!name || interval <= 0)
-        throw std::invalid_argument("invalid reporter configuration");
-}
+namespace babelsim::monitor::detail {
 namespace {
 void printMetrics(std::initializer_list<Metric> metrics) {
     for (const auto& metric : metrics) {
@@ -25,19 +19,13 @@ void printMetrics(std::initializer_list<Metric> metrics) {
     }
     std::cout << '\n';
 }
-}
-void Reporter::record(std::initializer_list<Metric> metrics) const {
-    if (!primaryProcess())
-        return;
-    std::cout << name_;
+} // namespace
+void writeRecord(const std::string& name, std::initializer_list<Metric> metrics) {
+    std::cout << name;
     printMetrics(metrics);
 }
-void Reporter::iteration(int index, int limit, bool urgent,
-                         std::initializer_list<Metric> metrics) const {
-    RunTime::current().recordIteration();
-    if (!primaryProcess() || !(index == 1 || index % interval_ == 0 || urgent || index == limit))
-        return;
-    std::cout << name_ << ' ' << index;
+void writeIteration(const std::string& name, int index, std::initializer_list<Metric> metrics) {
+    std::cout << name << ' ' << index;
     printMetrics(metrics);
 }
-} // namespace babelsim::monitor
+} // namespace babelsim::monitor::detail

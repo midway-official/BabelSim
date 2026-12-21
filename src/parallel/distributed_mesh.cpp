@@ -1,8 +1,7 @@
-#include "babelsim/parallel.h"
-#include "babelsim/mesh_io.h"
-#include "babelsim/mpi_support.h"
+#include "parallel/parallel.h"
+#include "parallel/mpi_support.h"
 #include "internal/mesh_access.h"
-#include "internal/mesh_partition.h"
+#include "parallel/mesh_partition.h"
 
 #include <algorithm>
 #include <deque>
@@ -346,19 +345,19 @@ Mesh decompose(const Mesh& global, const ParallelContext& parallel, Index ghost_
         .finalize(global.globalCellCount(), ghost_layers, parallel.rank);
 }
 
-Mesh readDistributedMesh(const std::filesystem::path& path, const ParallelContext& parallel,
-                         Index ghost_layers) {
+Mesh distributeMesh(const ParallelContext& parallel, Index ghost_layers,
+                    const std::function<Mesh()>& load_root) {
     parallel.validate();
     if (ghost_layers < 3)
         throw std::invalid_argument("ghostLayers must be >= 3");
     if (!parallel.distributed())
-        return readMeshFile(path);
+        return load_root();
     Mesh global;
     std::string error;
     std::vector<Index> owners;
     if (parallel.rank == 0) {
         try {
-            detail::MeshAccess::replace(global, readMeshFile(path));
+            detail::MeshAccess::replace(global, load_root());
             global.validate();
             owners = detail::partitionOwners(global, parallel.size);
         } catch (const std::exception& exception) {

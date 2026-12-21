@@ -1,5 +1,5 @@
-#include "babelsim/parallel.h"
-#include "babelsim/mpi_support.h"
+#include "parallel/parallel.h"
+#include "parallel/mpi_support.h"
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
 
@@ -305,38 +305,38 @@ std::size_t HaloExchange::plannedBytes(std::size_t components, bool first_layer,
     return values * components * sizeof(double);
 }
 
-void HaloExchange::exchange(ScalarField& field) {
+void HaloExchange::exchange(const ScalarField& field) {
     if (&field.mesh() != m_mesh)
         throw std::invalid_argument("scalar halo field is incompatible");
     field.validateStorage();
     if (field.location() == FieldLocation::Cell)
-        exchange(detail::fieldData(field), 1);
+        exchange(detail::FieldAccess::haloBuffer(field), 1);
     else if (field.location() == FieldLocation::Face)
-        exchangeFaces(detail::fieldData(field), 1);
+        exchangeFaces(detail::FieldAccess::haloBuffer(field), 1);
     else
         throw std::invalid_argument("vertex scalar halo exchange is not supported");
 }
 
-void HaloExchange::exchange(VectorField& field) {
+void HaloExchange::exchange(const VectorField& field) {
     if (&field.mesh() != m_mesh)
         throw std::invalid_argument("vector halo field is incompatible");
     field.validateStorage();
     if (field.location() == FieldLocation::Cell)
-        exchange(&detail::fieldData(field)->x, 3);
+        exchange(&detail::FieldAccess::haloBuffer(field)->x, 3);
     else if (field.location() == FieldLocation::Face)
-        exchangeFaces(&detail::fieldData(field)->x, 3);
+        exchangeFaces(&detail::FieldAccess::haloBuffer(field)->x, 3);
     else
         throw std::invalid_argument("vertex vector halo exchange is not supported");
 }
 
-void HaloExchange::exchange(TensorField& field) {
+void HaloExchange::exchange(const TensorField& field) {
     if (&field.mesh() != m_mesh)
         throw std::invalid_argument("tensor halo field is incompatible");
     field.validateStorage();
     if (field.location() == FieldLocation::Cell)
-        exchange(&detail::fieldData(field)->rows[0].x, 9);
+        exchange(&detail::FieldAccess::haloBuffer(field)->rows[0].x, 9);
     else if (field.location() == FieldLocation::Face)
-        exchangeFaces(&detail::fieldData(field)->rows[0].x, 9);
+        exchangeFaces(&detail::FieldAccess::haloBuffer(field)->rows[0].x, 9);
     else
         throw std::invalid_argument("vertex tensor halo exchange is not supported");
 }
