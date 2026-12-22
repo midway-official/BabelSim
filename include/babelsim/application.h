@@ -23,6 +23,7 @@ class SolverRegistration {
 public:
     SolverRegistration(const char* name, SolverResult (*run)(Case&),
         const ModuleDescription* description = nullptr) noexcept;
+    SolverRegistration(const ModuleDescription& description, SolverResult (*run)(Case&)) noexcept;
     ~SolverRegistration() noexcept;
     SolverRegistration(const SolverRegistration&) = delete;
     SolverRegistration& operator=(const SolverRegistration&) = delete;

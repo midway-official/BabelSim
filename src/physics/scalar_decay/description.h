@@ -4,12 +4,6 @@
 
 namespace babelsim::physics::scalar_decay {
 
-struct Config {
-    double diffusivity;
-    double decay_rate;
-    double source;
-};
-
-const ConfigurationDescription<Config>& description();
+const ModuleDescription& description();
 
 } // namespace babelsim::physics::scalar_decay

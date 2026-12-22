@@ -229,9 +229,10 @@ for path in list((ROOT / "src/physics").glob("*/main.cpp")) + [
         ROOT / "tests/examples/coupled_scalar.cpp", ROOT / "tests/external/solver.cpp"]:
     assert not re.search(r'MPI_|ParallelContext|HaloExchange|mutableData|\.data\(|'
                          r'RunTime|SparseAssembly', path.read_text()), path
-# Each SIMPLE is a self-contained program, not a shared algorithm wrapper.
+# Each SIMPLE owns its algorithm and configuration description in its solver folder.
 for module in ("simple", "transient_simple", "piso"):
-    assert sorted(p.name for p in (ROOT / "src/physics" / module).iterdir()) == ["main.cpp"]
+    assert sorted(p.name for p in (ROOT / "src/physics" / module).iterdir()) == [
+        "description.cpp", "description.h", "main.cpp"]
     text = texts[ROOT / "src/physics" / module / "main.cpp"]
     assert "equ::solve" in text and "for (int iter" in text
     assert "solveIncompressible" not in text

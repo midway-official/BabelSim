@@ -12,19 +12,29 @@ SolverResult runSimple(Case& problem) {
     const monitor::Reporter reporter("SIMPLE");
     const auto& spec = physics::simple::description();
     const auto config = problem.read.config(spec);
+    const auto fluid = rans::FluidConfig::read(config);
+    const auto& solution = config.solution;
+    const int maxIterations = solution.integer("coupling.maxIterations");
+    const int nonOrthogonalCorrections = solution.integer("coupling.nonOrthogonalCorrections");
+    const double velocityRelaxation = solution.number("coupling.velocityRelaxation");
+    const double pressureRelaxation = solution.number("coupling.pressureRelaxation");
+    const double continuityTolerance = solution.number("convergence.continuity");
+    const double velocityTolerance = solution.number("convergence.velocity");
+    const double momentumTolerance = solution.number("convergence.momentum");
+    const double pressureTolerance = solution.number("convergence.pressureCorrection");
 
     auto& U = problem.load.vectorField("U");
     auto& p = problem.load.scalarField("p");
     auto& phi = problem.create.faceScalarField("phi");
     auto& pPrime = problem.create.correctionField(p, "pPrime");
-    auto momentumEquation = equ::createEquation(problem, spec.equation("momentum"), U);
-    auto pressureCorrectionEquation = equ::createEquation(problem, spec.equation("pressureCorrection"), pPrime);
+    auto momentumEquation = problem.equation("momentum", U);
+    auto pressureCorrectionEquation = problem.equation("pressureCorrection", pPrime);
     const auto pressureOptions = pressureCorrectionEquation.options("diffusion");
     const int pressureSolves = pressureOptions.diffusion == DiffusionMethod::Orthogonal
-        ? 1 : config.coupling.nonOrthogonalCorrections + 1;
+        ? 1 : nonOrthogonalCorrections + 1;
 
     phi = math::flux(U, momentumEquation.options());
-    auto turbulence = rans::create(problem, U, phi, config.fluid, momentumEquation.options());
+    auto turbulence = rans::create(problem, U, phi, fluid, momentumEquation.options());
     const auto& muEff = turbulence.effectiveViscosity();
     const auto V = geometry::cellVolumes(problem.mesh());
     const auto Sf = geometry::faceAreaVectors(problem.mesh());
@@ -34,12 +44,12 @@ SolverResult runSimple(Case& problem) {
     problem.finalizeInitialization();
 
     bool converged = false;
-    for (int iter = 0; iter < config.coupling.maxIterations; ++iter) {
+    for (int iter = 0; iter < maxIterations; ++iter) {
         const VectorField U_previous = U; // previous SIMPLE iterate, not physical time history
 
         // Assemble the momentum equation.
         momentumEquation.reset();
-        equ::div(momentumEquation, phi, config.fluid.density, "convection");
+        equ::div(momentumEquation, phi, fluid.density, "convection");
         equ::laplacian(momentumEquation, muEff, -1, "diffusion");
         equ::source(momentumEquation, -math::grad(p, pressureOptions));
         if (turbulence)
@@ -49,9 +59,9 @@ SolverResult runSimple(Case& problem) {
         // Measure the current outer iterate before relaxation or prediction.
         const double rU = diagnostics::relativeResidual(momentumEquation, U);
         if (!diagnostics::all(std::isfinite(rU))) return SolverResult::numericalFailure();
-        equ::relax(momentumEquation, U_previous, config.coupling.velocityRelaxation);
+        equ::relax(momentumEquation, U_previous, velocityRelaxation);
         // Preserve SIMPLE row normalization; V/aP below uses these scaled rows.
-        equ::scale(momentumEquation, config.coupling.velocityRelaxation);
+        equ::scale(momentumEquation, velocityRelaxation);
         const auto aP = momentumEquation.diagonal();
         const auto rAU = V / aP;
         const auto velocitySolve = equ::solve(momentumEquation);
@@ -82,7 +92,7 @@ SolverResult runSimple(Case& problem) {
             pressureLinearResidual = pressureSolve.relative_residual;
         }
 
-        p += config.coupling.pressureRelaxation * pPrime;
+        p += pressureRelaxation * pPrime;
         auto pressureFlux = equ::faceFlux(pressureCorrectionEquation, pPrime);
         U -= rAU * math::grad(pPrime, pressureOptions);
         phi = phiH + pressureFlux;
@@ -106,12 +116,12 @@ SolverResult runSimple(Case& problem) {
             && std::isfinite(dP) && std::isfinite(mass.relative))) return SolverResult::numericalFailure();
         const bool linearConverged = velocitySolve.converged() && pressureConverged;
         converged = diagnostics::all(linearConverged && turbulenceConverged
-            && rU <= config.convergence.momentum && dU <= config.convergence.velocity
-            && dP <= config.convergence.pressureCorrection && mass.relative <= config.convergence.continuity);
+            && rU <= momentumTolerance && dU <= velocityTolerance
+            && dP <= pressureTolerance && mass.relative <= continuityTolerance);
 
         problem.output.metric("U",velocitySolve.relative_residual);
         problem.output.metric("p",pressureLinearResidual);
-        reporter.iteration(iter + 1, config.coupling.maxIterations, converged, {
+        reporter.iteration(iter + 1, maxIterations, converged, {
             {"mass", mass.relative}, {"dU", dU}, {"rU", rU}, {"dP", dP},
             {"linP", pressureLinearResidual}, {"dTurb", dTurbulence}, {"rTurb", rTurbulence},
             {"linear", linearConverged ? "ok" : "inexact"}, {"converged", converged}});
@@ -121,5 +131,5 @@ SolverResult runSimple(Case& problem) {
     problem.output.writeNow();
     return SolverResult::completed();
 }
-const SolverRegistration simple("simple", runSimple, &physics::simple::description());
+const SolverRegistration simple(physics::simple::description(), runSimple);
 }

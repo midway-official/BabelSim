@@ -27,6 +27,10 @@ SolverRegistration::SolverRegistration(const char* name, SolverResult (*run)(Cas
     first() = this;
 }
 
+SolverRegistration::SolverRegistration(const ModuleDescription& description,
+                                       SolverResult (*run)(Case&)) noexcept
+    : SolverRegistration(description.name.c_str(), run, &description) {}
+
 SolverRegistration::~SolverRegistration() noexcept {
     // 既支持正常静态析构，也避免临时注册对象离开作用域后留下悬空描述项。
     const SolverRegistration** link = &first();

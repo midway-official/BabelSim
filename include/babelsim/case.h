@@ -172,8 +172,8 @@ public:
         const Parameters& physics() const;
         const Parameters& solution() const;
         ModuleParameters parameters(const ModuleDescription&) const;
-        template<class Config> Config config(const ConfigurationDescription<Config>& description) const {
-            return description.configuration(parameters(description));
+        ModuleParameters config(const ModuleDescription& description) const {
+            return parameters(description);
         }
         const Methods& methods() const;
         const TimeControl& timeControl() const;

@@ -2,69 +2,62 @@
 
 namespace babelsim::rans {
 namespace {
-
 ParameterValue saCw1(const ParameterValues& values) {
     const double kappa = values.number("saKappa");
     return values.number("saCb1") / (kappa * kappa)
         + (1.0 + values.number("saCb2")) / values.number("saSigma");
 }
+ModuleDescription makeDescription() {
+    ModuleDescription result;
+    result.name = "SA";
+    result.explanation = "Positive-variable Spalart-Allmaras with ft2 and supplied geometric wall distance.";
+    result.addVectorField("U", "m/s", "Velocity supplied by the flow solver.").initialization = FieldInitialization::Provided;
+    result.addFaceScalarField("phi", "m^3/s", "Volume flux supplied by the flow solver.").initialization = FieldInitialization::Provided;
+    result.addScalarField("muEffective", "Pa*s", "Effective dynamic viscosity.", FieldRole::Output).initialization = FieldInitialization::Provided;
+    result.addScalarField("mut", "Pa*s", "Turbulent dynamic viscosity.", FieldRole::Output);
+    result.addScalarField("nuTilda", "m^2/s", "SA working variable.");
+    result.addScalarField("wallDistance", "m", "Distance to the nearest wall.").boundary_types =
+        {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
 
-const ConfigurationDescription<SAConfig>& makeDescription() {
-    static const ConfigurationDescription<SAConfig> spec = [] {
-        ConfigurationDescription<SAConfig> result;
-        result.name = "SA";
-        result.explanation = "Positive-variable Spalart-Allmaras with ft2 and supplied geometric wall distance.";
-        auto& velocity = result.addVectorField("U", "m/s", "Velocity supplied by the flow solver.");
-        velocity.initialization = FieldInitialization::Provided;
-        auto& flux = result.addFaceScalarField("phi", "m^3/s", "Volume flux supplied by the flow solver.");
-        flux.initialization = FieldInitialization::Provided;
-        auto& effectiveViscosity = result.addScalarField("muEffective", "Pa*s", "Effective dynamic viscosity.", FieldRole::Output);
-        effectiveViscosity.initialization = FieldInitialization::Provided;
-        result.addScalarField("mut", "Pa*s", "Turbulent dynamic viscosity.", FieldRole::Output);
-        result.addScalarField("nuTilda", "m^2/s", "SA working variable.");
-        result.addScalarField("wallDistance", "m", "Distance to the nearest wall.").boundary_types =
-            {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
+    result.solutionNumber("turbulence.relaxation", "Turbulence transport underrelaxation.")
+        .defaultValue(0.7).positive().max(1);
+    result.solutionNumber("convergence.turbulence", "Model transport residual and change tolerance.")
+        .defaultValue(1e-6).positive();
+    result.physicsNumber("saNuTildaMin", "m^2/s", "Positive lower bound for nuTilda.")
+        .defaultValue(1e-14).positive();
+    result.physicsNumber("saWallDistanceMin", "m", "Positive lower bound for wall distance.")
+        .defaultValue(1e-12).positive();
+    result.physicsNumber("saCb1", "1", "SA cb1 constant.").defaultValue(0.1355).positive();
+    result.physicsNumber("saCb2", "1", "SA cb2 constant.").defaultValue(0.622).positive();
+    result.physicsNumber("saSigma", "1", "SA sigma constant.").defaultValue(2.0 / 3.0).positive();
+    result.physicsNumber("saKappa", "1", "von Karman constant.").defaultValue(0.41).positive();
+    result.physicsNumber("saCw2", "1", "SA cw2 constant.").defaultValue(0.3).positive();
+    result.physicsNumber("saCw3", "1", "SA cw3 constant.").defaultValue(2.0).positive();
+    result.physicsNumber("saCv1", "1", "SA cv1 constant.").defaultValue(7.1).positive();
+    result.physicsNumber("saCt3", "1", "SA ct3 constant.").defaultValue(1.2).positive();
+    result.physicsNumber("saCt4", "1", "SA ct4 constant.").defaultValue(0.5).positive();
+    result.physicsNumber("saCw1", "1", "SA cw1 constant.")
+        .defaultFrom(saCw1, "saCb1/(saKappa*saKappa) + (1+saCb2)/saSigma").positive();
 
-        result.solution("turbulence.relaxation", &SAConfig::controls, &Controls::relaxation)
-            .defaultValue(0.7).positive().max(1).description("Turbulence transport underrelaxation.");
-        result.solution("convergence.turbulence", &SAConfig::controls, &Controls::tolerance)
-            .defaultValue(1e-6).positive().description("Model transport residual and change tolerance.");
-        result.physics("saNuTildaMin", &SAConfig::nuTildaMin)
-            .defaultValue(1e-14).positive().unit("m^2/s").description("Positive lower bound for nuTilda.");
-        result.physics("saWallDistanceMin", &SAConfig::wallDistanceMin)
-            .defaultValue(1e-12).positive().unit("m").description("Positive lower bound for wall distance.");
-        result.physics("saCb1", &SAConfig::cb1).defaultValue(0.1355).positive().description("SA cb1 constant.");
-        result.physics("saCb2", &SAConfig::cb2).defaultValue(0.622).positive().description("SA cb2 constant.");
-        result.physics("saSigma", &SAConfig::sigma).defaultValue(2.0 / 3.0).positive().description("SA sigma constant.");
-        result.physics("saKappa", &SAConfig::kappa).defaultValue(0.41).positive().description("von Karman constant.");
-        result.physics("saCw2", &SAConfig::cw2).defaultValue(0.3).positive().description("SA cw2 constant.");
-        result.physics("saCw3", &SAConfig::cw3).defaultValue(2.0).positive().description("SA cw3 constant.");
-        result.physics("saCv1", &SAConfig::cv1).defaultValue(7.1).positive().description("SA cv1 constant.");
-        result.physics("saCt3", &SAConfig::ct3).defaultValue(1.2).positive().description("SA ct3 constant.");
-        result.physics("saCt4", &SAConfig::ct4).defaultValue(0.5).positive().description("SA ct4 constant.");
-        result.physics("saCw1", &SAConfig::cw1)
-            .defaultFrom(saCw1, "saCb1/(saKappa*saKappa) + (1+saCb2)/saSigma")
-            .positive().description("SA cw1 constant.");
-
-        result.addEquation("nuTildaTransport", "nuTilda", {"convection", "diffusion"}, "SA transport equation.");
-        result.time_methods = {TimeMethod::Steady, TimeMethod::Euler, TimeMethod::BDF2};
-        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry", "inletOutlet"};
-        result.compatible_solvers = {"simple", "transientSimple", "piso"};
-        result.limitations = {
-            "Constant-density incompressible eddy-viscosity closure; density and molecular viscosity come from the host solver.",
-            "The host solver owns flow coupling and saves model histories once per physical step.",
-            "Requires supplied wallDistance; no primary trip term and no negative-variable SA formulation."};
-        return result;
-    }();
-    return spec;
+    result.addEquation("nuTildaTransport", "nuTilda", {"convection", "diffusion"}, "SA transport equation.");
+    result.time_methods = {TimeMethod::Steady, TimeMethod::Euler, TimeMethod::BDF2};
+    result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry", "inletOutlet"};
+    result.compatible_solvers = {"simple", "transientSimple", "piso"};
+    result.limitations = {
+        "Constant-density incompressible eddy-viscosity closure; density and molecular viscosity come from the host solver.",
+        "The host solver owns flow coupling and saves model histories once per physical step.",
+        "Requires supplied wallDistance; no primary trip term and no negative-variable SA formulation."};
+    return result;
+}
+const ModuleDescription& storedDescription() {
+    static const ModuleDescription description = makeDescription();
+    return description;
+}
+const ModuleRegistration registration(storedDescription());
 }
 
-const ModuleRegistration registration(makeDescription());
-
-} // namespace
-
-const ConfigurationDescription<SAConfig>& spalartAllmarasDescription() {
-    return makeDescription();
+const ModuleDescription& spalartAllmarasDescription() {
+    return storedDescription();
 }
 
 } // namespace babelsim::rans

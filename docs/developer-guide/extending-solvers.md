@@ -30,7 +30,7 @@ mpirun -np 4 build/examples/custom-heat -case work/customHeat -run mpi4
 
 ### 装配过程解释
 
-求解函数首先加载 T 并读取类型化物性，在循环外创建 temperature 方程、时间对象和显式历史；随后校验所有已配置参数均被使用。每一步按如下顺序执行：
+求解函数首先加载 T 并读取参数集合，在循环外将常用物性保存为局部值，再创建 temperature 方程、时间对象和显式历史。这样参数字典查询不会散落在物理循环里。每一步按如下顺序执行：
 
 ```cpp
 auto step = time::beginStep(clock, histories);
@@ -52,7 +52,7 @@ Equation 绑定未知 T，reset 防止上一时间步的贡献叠加；History �
 注册和入口分别是：
 
 ```cpp
-const babelsim::SolverRegistration registration("customHeat", runCustomHeat);
+const babelsim::SolverRegistration registration(description(), runCustomHeat);
 ```
 
 ```cpp
@@ -115,7 +115,7 @@ build/examples/registered-heat -case work/callHeat -run registered
 dC/dt - div(D*grad(C)) + decayRate*C = source
 ```
 
-目录里只有三份 C++ 文件：`description.h` 定义配置结构，`description.cpp` 声明场、参数、方程、时间方法与模板值，`main.cpp` 读取配置和初始场、装配方程并推进时间，最后注册 `scalarDecay`。根 Makefile 会自动发现新目录，不需要修改集中式求解器清单或描述注册表。
+目录里只有三份 C++ 文件：`description.h` 声明描述入口，`description.cpp` 声明场、参数、方程、时间方法与模板值，`main.cpp` 读取参数和初始场、装配方程并推进时间，最后注册 `scalarDecay`。根 Makefile 会自动发现新目录，不需要修改集中式求解器清单或描述注册表。
 
 ```bash
 build/babelsim-solve -describe scalarDecay
@@ -123,7 +123,7 @@ build/babelsim-solve -template scalarDecay -output work/scalarDecay
 build/babelsim-solve -case work/scalarDecay -run trial
 ```
 
-这个例子共 79 行 C++（含空行），展示一条完整的二次开发路径。需要掌握的接口集中在 `ConfigurationDescription`、`problem.read/load/equation/timeStepper`、方程项和 `SolverRegistration`。模板自动生成网格、初始场和数值配置，开发者只需维护求解算法与模块声明。`make test-descriptions` 会验证描述发现、模板生成、预检查、运行与离散解析值。
+这是一个小型完整二次开发示例。开发者只需在描述里按算例键名声明参数，再从 `problem.read.config(spec)` 取得参数集合。需要掌握的接口集中在 `ModuleDescription`、`problem.read/load/equation/timeStepper`、方程项和 `SolverRegistration`。模板自动生成网格、初始场和数值配置。`make test-descriptions` 会验证描述发现、模板生成、预检查、运行与离散解析值。
 
 ## 5. 二次开发：双场耦合
 
@@ -146,7 +146,7 @@ build/babelsim-post -case work/coupled -run serial -time all -format vtk
 
 关键结构是：每个物理步只保存一次旧 T/C；内层重复装配并顺序求解 T、C，用整场变化判断耦合；历史不在内层更新；未收敛返回结构化失败；耦合收敛后更新 total，接受步骤后写出。示例要求 Euler，不能只修改 time bdf2 就宣称得到经过验证的二阶耦合算法。
 
-`couplingIterations` 和 `couplingTolerance` 是该示例自己的顶层 solution 参数。两个方程都需要完整空间选项与线性配置。这样新增模型不需要让通用后端认识新的物理方程。
+`coupling.maxIterations` 和 `convergence.coupling` 是该示例自己的 solution 参数。两个方程都需要完整空间选项与线性配置。这样新增模型不需要让通用后端认识新的物理方程。
 
 ## 6. 向新的 PDE 扩展
 

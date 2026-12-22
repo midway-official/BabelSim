@@ -88,8 +88,10 @@ int main() {
     {
         Case problem(heat, "typed-config");
         const auto config = problem.read.config(physics::heat::description());
-        require(near(config.density, 1.0) && near(config.heatCapacity, 1.0) &&
-            near(config.conductivity, 0.1) && near(config.source, 1.0), "configuration member bindings differ from template");
+        require(near(config.physics.number("density"), 1.0) &&
+            near(config.physics.number("heatCapacity"), 1.0) &&
+            near(config.physics.number("conductivity"), 0.1) &&
+            near(config.physics.number("source"), 1.0), "declared configuration values differ from template");
         rejected([&] { problem.finalizeInitialization(); }, "required field is not declared: T");
         auto& T = problem.load.scalarField("T");
         rejected([&] { problem.finalizeInitialization(); }, "equation is not bound: temperature");
@@ -119,31 +121,22 @@ int main() {
         require(problem.step() == 1, "finalized clock cannot advance");
     }
     {
-        struct Config { struct Material { double diffusivity; } material; bool active; int count; std::string method; std::optional<int> optionalCount; };
-        ConfigurationDescription<Config> description;
+        ModuleDescription description;
         description.name = "typedScalar";
-        ParameterDescription diffusion;
-        diffusion.name = "diffusivity"; diffusion.required = false; diffusion.default_value = 0.25;
-        description.bind(diffusion, &Config::material, &Config::Material::diffusivity);
-        ParameterDescription enabled; enabled.name = "active"; enabled.required = false; enabled.default_value = true;
-        description.bind(enabled, &Config::active);
-        auto count = enabled; count.name = "count"; count.default_value = 3;
-        description.bind(count, &Config::count);
-        auto method = enabled; method.name = "method"; method.default_value = std::string("implicit");
-        description.bind(method, &Config::method);
-        auto optional = count; optional.name = "optionalCount"; optional.default_value.reset();
-        description.bind(optional, &Config::optionalCount);
+        description.physicsNumber("diffusivity", "m^2/s", "Material diffusivity.").defaultValue(0.25);
+        description.physicsBoolean("active", "Enable the optional process.").defaultValue(true);
+        description.physicsInteger("count", "Number of correction passes.").defaultValue(3);
+        description.physicsWord("method", "Scalar solution method.").defaultValue(std::string("implicit"));
+        description.physicsInteger("optionalCount", "Optional correction limit.").optional().min(1);
         Case problem(heat, "member-types");
-        description.parameters[0].name = "diffusionCoefficient"; // copied metadata remains the single key source
         const auto config = problem.read.config(description);
-        require(near(config.material.diffusivity, 0.25) && config.active && config.count == 3 &&
-            config.method == "implicit" && !config.optionalCount, "typed optional/default binding failed");
+        require(near(config.physics.number("diffusivity"), 0.25) &&
+            config.physics.boolean("active") && config.physics.integer("count") == 3 &&
+            config.physics.word("method") == "implicit" && !config.physics.contains("optionalCount"),
+            "typed optional/default values failed");
         require(description.parameters[1].type == ParameterType::Boolean &&
             description.parameters[2].type == ParameterType::Integer && description.parameters[3].type == ParameterType::Word,
-            "member types did not supply schema types");
-        rejected([&] { description.bind(optional, &Config::count); }, "std::optional member");
-        description.parameters.push_back(diffusion);
-        rejected([&] { (void)description.configuration({}); }, "declared with bind()");
+            "parameter declarations did not supply schema types");
     }
     write(heat / "physics/model.bs", "density 0\nheatCapacity 1\nconductivity 0.1\nsource 1\n");
     {

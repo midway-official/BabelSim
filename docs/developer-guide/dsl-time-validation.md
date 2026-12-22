@@ -92,7 +92,7 @@
 续轮基线为 `b40fc3836105d0d88ee66bedf834374bd181e0e7`，保存其可执行程序用于结果和性能对照。
 
 - 所有命名场统一由 Case 持有；`load/create/fields` 返回稳定引用，`read` 负责配置。删除平面场接口、`homogeneousLike`、隐式 start/validate 入口，没有兼容别名。
-- `ConfigurationDescription<Config>::bind` 同时绑定参数描述和 C++ 成员，支持嵌套成员和 optional；普通配置成员不维护另一套默认值。字段角色与初始化来源分开描述。
+- `ModuleDescription` 使用 `.bs` 文件中的键名声明参数类型、范围和默认值；`problem.read.config(spec)` 返回可按名称读取的物性与算法参数。求解器不再维护重复的配置结构及成员绑定。字段角色与初始化来源分开描述。
 - 方程直接绑定 `spec.equation(name)`；RANS 显式接收宿主的流体配置和动量数值选项，删除再次读取宿主配置的路径。
 - 先完成通量初值和 PISO 可选初始投影，再创建依赖模型、捕获历史。`addHistory` 持有稳定地址的历史，`trackForRollback` 只登记回滚状态；默认推进不创建事务快照。
 - `finalizeInitialization` 检查模块要求的场、类型/位置、初始化来源、修正源、方程绑定和离散项、支持的物理边界及配置消费，然后关闭声明。计算场的面边界迹不作为物理 patch 条件检查。

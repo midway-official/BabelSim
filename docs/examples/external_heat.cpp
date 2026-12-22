@@ -7,29 +7,22 @@
 #include "babelsim/monitor.h"
 
 namespace {
-struct HeatConfig {
-    double density, heatCapacity, conductivity, source;
-};
-
-const babelsim::ConfigurationDescription<HeatConfig>& description() {
-    static const babelsim::ConfigurationDescription<HeatConfig> spec = [] {
+const babelsim::ModuleDescription& description() {
+    static const babelsim::ModuleDescription spec = [] {
         using namespace babelsim;
-        ConfigurationDescription<HeatConfig> result;
-        result.name = "customHeat";
-        result.explanation = "External heat solver using public time/history tools.";
+        ModuleDescription result;
+        result.solver("customHeat", "External heat solver using public time/history tools.",
+                      {TimeMethod::Euler, TimeMethod::BDF2});
         result.addScalarField("T", "K", "Temperature.");
-        result.physics("density", &HeatConfig::density)
-            .unit("kg/m^3").positive().example(1).description("Constant material density.");
-        result.physics("heatCapacity", &HeatConfig::heatCapacity)
-            .unit("J/(kg*K)").positive().example(1).description("Specific heat capacity.");
-        result.physics("conductivity", &HeatConfig::conductivity)
-            .unit("W/(m*K)").min(0).example(0.1).description("Thermal conductivity.");
-        result.physics("source", &HeatConfig::source)
-            .unit("W/m^3").defaultValue(0).example(1).description("Volumetric heat source.");
+        result.physicsNumber("density", "kg/m^3", "Constant material density.")
+            .positive().example(1.0);
+        result.physicsNumber("heatCapacity", "J/(kg*K)", "Specific heat capacity.")
+            .positive().example(1.0);
+        result.physicsNumber("conductivity", "W/(m*K)", "Thermal conductivity.")
+            .min(0).example(0.1);
+        result.physicsNumber("source", "W/m^3", "Volumetric heat source.")
+            .defaultValue(0.0).example(1.0);
         result.addEquation("temperature", "T", {"diffusion"}, "Heat conduction equation.");
-        result.time_methods = {TimeMethod::Euler, TimeMethod::BDF2};
-        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
-        result.supports_case_template = true;
         return result;
     }();
     return spec;
@@ -39,6 +32,10 @@ babelsim::SolverResult runCustomHeat(babelsim::Case& problem) {
     const auto& spec = description();
     const auto config = problem.read.config(spec);
     const auto method = problem.read.methods().time;
+    const auto& physics = config.physics;
+    const double capacity = physics.number("density") * physics.number("heatCapacity");
+    const double conductivity = physics.number("conductivity");
+    const double source = physics.number("source");
     auto& T = problem.load.scalarField("T");
     auto equation = problem.equation("temperature", T);
     auto clock = problem.timeStepper();
@@ -51,9 +48,9 @@ babelsim::SolverResult runCustomHeat(babelsim::Case& problem) {
         if (method == TimeMethod::BDF2 && history.levels() >= 2)
             time::predict(T, history, method);
         equation.reset();
-        equation.ddt(config.density * config.heatCapacity, history);
-        equation.diffusion(config.conductivity);
-        equation.source(config.source);
+        equation.ddt(capacity, history);
+        equation.diffusion(conductivity);
+        equation.source(source);
         const auto result = equation.solve();
         reporter.record({{"time", clock.value()}, {"residual", result.relative_residual}});
         if (!result.converged()) return SolverResult{result.status};
@@ -63,5 +60,5 @@ babelsim::SolverResult runCustomHeat(babelsim::Case& problem) {
     return SolverResult::completed();
 }
 
-const babelsim::SolverRegistration registration("customHeat", runCustomHeat, &description());
+const babelsim::SolverRegistration registration(description(), runCustomHeat);
 } // namespace

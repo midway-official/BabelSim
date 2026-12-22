@@ -73,7 +73,7 @@ ComputeBackend 的一次虚调用对应整场同步、批量归约或一个线�
 
 Case 拥有 Mesh 和命名场。每个 FieldRecord 保存名称、类型明确的 owning pointer、初始化来源、输出选择和修正源，注册表扩容保持场地址稳定。`problem.load`、`problem.create`、`problem.fields` 分别负责加载、创建、查找，统一返回场引用。修正场通过 `problem.create.correctionField` 创建并归 Case 管理。同名 create 会报告重复初始化。配置访问集中在 `problem.read`。Equation 绑定确定的未知场并拥有独立装配状态。`HistoryGroup::addHistory` 创建的历史绑定登记时的原场，独立创建的 History 可保存布局兼容的快照。
 
-初始化按依赖排列：读取强类型配置 → 加载/创建场 → 从描述绑定方程 → 计算物理初值并构造模型 → 用 `problem.timeStepper()` 登记时间历史和回滚状态 → `problem.finalizeInitialization()` → 主循环。该入口检查配置消费、描述要求的场及方程绑定、类型/位置、初始化来源和边界能力，成功后关闭资源声明。它不推进时间或求解，主循环显式调用 `advance()` 或使用 `beginStep()` 事务。
+初始化按依赖排列：读取描述过的参数 → 加载/创建场 → 从描述绑定方程 → 计算物理初值并构造模型 → 用 `problem.timeStepper()` 登记时间历史和回滚状态 → `problem.finalizeInitialization()` → 主循环。该入口检查配置消费、描述要求的场及方程绑定、类型/位置、初始化来源和边界能力，成功后关闭资源声明。它不推进时间或求解，主循环显式调用 `advance()` 或使用 `beginStep()` 事务。
 
 RunTime 在字段与 Mesh 之前析构，保证后端和工作区销毁时依赖仍有效。Equation、History 和临时 Field 应在其 Case/网格仍有效时销毁。同一求解线程支持一个活动 RunTime，多算例可采用顺序生命周期。应用协调 MPI 会话，PETSc 结束回调在 BabelSim 拥有其初始化时登记。
 

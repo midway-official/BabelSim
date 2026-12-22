@@ -11,6 +11,10 @@ SolverResult runTransport(Case& problem) {
     const monitor::Reporter reporter("transport");
     const auto& spec = physics::transport::description();
     const auto config = problem.read.config(spec);
+    const auto& physics = config.physics;
+    const double storage = physics.number("storage");
+    const double diffusivity = physics.number("diffusivity");
+    const double source = physics.number("source");
     const auto method = problem.read.methods().time;
 
     auto& C = problem.load.scalarField("C");
@@ -30,10 +34,10 @@ SolverResult runTransport(Case& problem) {
         if (method == TimeMethod::BDF2 && C_old.levels() >= 2)
             time::predict(C, C_old, method);
         transport.reset();
-        transport.ddt(config.storage, C_old);
+        transport.ddt(storage, C_old);
         transport.convection(phi);
-        transport.diffusion(config.diffusivity);
-        transport.source(config.source);
+        transport.diffusion(diffusivity);
+        transport.source(source);
         const auto result = transport.solve();
 
         problem.output.metric("C",result.relative_residual);
@@ -43,5 +47,5 @@ SolverResult runTransport(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration transport("transport", runTransport, &physics::transport::description());
+const SolverRegistration transport(physics::transport::description(), runTransport);
 }

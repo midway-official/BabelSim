@@ -4,13 +4,6 @@
 
 namespace babelsim::physics::heat {
 
-struct Config {
-    double density;
-    double heatCapacity;
-    double conductivity;
-    double source;
-};
-
-const ConfigurationDescription<Config>& description();
+const ModuleDescription& description();
 
 } // namespace babelsim::physics::heat

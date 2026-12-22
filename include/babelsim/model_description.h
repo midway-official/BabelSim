@@ -4,13 +4,11 @@
 #include "babelsim/methods.h"
 
 #include <filesystem>
-#include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
-#include <type_traits>
 
 namespace babelsim {
 class Case;
@@ -39,6 +37,33 @@ private:
 };
 
 struct ParameterDescription {
+    ParameterDescription& inUnit(std::string value) { unit = std::move(value); return *this; }
+    ParameterDescription& help(std::string value) { explanation = std::move(value); return *this; }
+    ParameterDescription& defaultValue(ParameterValue value) {
+        required = false;
+        default_value = std::move(value);
+        return *this;
+    }
+    ParameterDescription& optional() { required = false; return *this; }
+    ParameterDescription& example(ParameterValue value) {
+        template_value = std::move(value);
+        return *this;
+    }
+    ParameterDescription& min(double value) { minimum = value; return *this; }
+    ParameterDescription& max(double value) { maximum = value; return *this; }
+    ParameterDescription& positive() { minimum = 0; exclusive_minimum = true; return *this; }
+    ParameterDescription& oneOf(std::vector<std::string> value) {
+        choices = std::move(value);
+        return *this;
+    }
+    ParameterDescription& defaultFrom(ParameterValue (*factory)(const ParameterValues&),
+                                      std::string formula) {
+        required = false;
+        default_factory = factory;
+        default_explanation = std::move(formula);
+        return *this;
+    }
+
     std::string name;
     ParameterDictionary dictionary = ParameterDictionary::Physics;
     ParameterType type = ParameterType::Number;
@@ -151,6 +176,98 @@ struct ModuleDescription {
         return equations.back();
     }
     const EquationDescription& equation(const std::string& name) const;
+    void solver(std::string solverName, std::string help, std::vector<TimeMethod> methods) {
+        name = std::move(solverName);
+        explanation = std::move(help);
+        time_methods = std::move(methods);
+        boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
+        supports_case_template = true;
+    }
+
+    ParameterDescription& addParameter(ParameterDictionary dictionary, std::string parameterName,
+        ParameterType type, std::string parameterUnit, std::string parameterHelp) {
+        ParameterDescription parameter;
+        parameter.dictionary = dictionary;
+        parameter.name = std::move(parameterName);
+        parameter.type = type;
+        parameter.unit = std::move(parameterUnit);
+        parameter.explanation = std::move(parameterHelp);
+        parameters.push_back(std::move(parameter));
+        return parameters.back();
+    }
+    ParameterDescription& physicsNumber(std::string parameterName, std::string parameterUnit,
+                                        std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Physics, std::move(parameterName), ParameterType::Number,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
+    ParameterDescription& physicsInteger(std::string parameterName, std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Physics, std::move(parameterName), ParameterType::Integer,
+                            "1", std::move(parameterHelp));
+    }
+    ParameterDescription& physicsBoolean(std::string parameterName, std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Physics, std::move(parameterName), ParameterType::Boolean,
+                            "1", std::move(parameterHelp));
+    }
+    ParameterDescription& physicsWord(std::string parameterName, std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Physics, std::move(parameterName), ParameterType::Word,
+                            "1", std::move(parameterHelp));
+    }
+    ParameterDescription& physicsVector(std::string parameterName, std::string parameterUnit,
+                                        std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Physics, std::move(parameterName), ParameterType::Vector,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
+    ParameterDescription& physicsTensor(std::string parameterName, std::string parameterUnit,
+                                        std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Physics, std::move(parameterName), ParameterType::Tensor,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
+    ParameterDescription& physicsArray(std::string parameterName, std::string parameterUnit,
+                                       std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Physics, std::move(parameterName), ParameterType::Array,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
+    ParameterDescription& physicsTable(std::string parameterName, std::string parameterUnit,
+                                       std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Physics, std::move(parameterName), ParameterType::Table,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
+    ParameterDescription& solutionNumber(std::string parameterName, std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Solution, std::move(parameterName), ParameterType::Number,
+                            "1", std::move(parameterHelp));
+    }
+    ParameterDescription& solutionInteger(std::string parameterName, std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Solution, std::move(parameterName), ParameterType::Integer,
+                            "1", std::move(parameterHelp));
+    }
+    ParameterDescription& solutionBoolean(std::string parameterName, std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Solution, std::move(parameterName), ParameterType::Boolean,
+                            "1", std::move(parameterHelp));
+    }
+    ParameterDescription& solutionWord(std::string parameterName, std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Solution, std::move(parameterName), ParameterType::Word,
+                            "1", std::move(parameterHelp));
+    }
+    ParameterDescription& solutionVector(std::string parameterName, std::string parameterUnit,
+                                         std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Solution, std::move(parameterName), ParameterType::Vector,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
+    ParameterDescription& solutionTensor(std::string parameterName, std::string parameterUnit,
+                                         std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Solution, std::move(parameterName), ParameterType::Tensor,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
+    ParameterDescription& solutionArray(std::string parameterName, std::string parameterUnit,
+                                        std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Solution, std::move(parameterName), ParameterType::Array,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
+    ParameterDescription& solutionTable(std::string parameterName, std::string parameterUnit,
+                                        std::string parameterHelp) {
+        return addParameter(ParameterDictionary::Solution, std::move(parameterName), ParameterType::Table,
+                            std::move(parameterUnit), std::move(parameterHelp));
+    }
 private:
     FieldDescription& addField(std::string fieldName, DescribedFieldType type,
         DescribedFieldLocation location, std::string unit, std::string fieldExplanation,
@@ -174,95 +291,6 @@ private:
 struct ModuleParameters {
     ParameterValues physics;
     ParameterValues solution;
-};
-
-namespace detail {
-template<class T> struct ParameterMember { using Type = T; static constexpr bool optional = false; };
-template<class T> struct ParameterMember<std::optional<T>> { using Type = T; static constexpr bool optional = true; };
-template<class T> constexpr ParameterType parameterType() {
-    static_assert(std::is_same_v<T, double> || std::is_same_v<T, int> ||
-        std::is_same_v<T, bool> || std::is_same_v<T, std::string> || std::is_same_v<T,Vec3> ||
-        std::is_same_v<T,Tensor3> || std::is_same_v<T,std::vector<double>> ||
-        std::is_same_v<T,NumericTable>, "unsupported configuration member type");
-    if constexpr (std::is_same_v<T, double>) return ParameterType::Number;
-    else if constexpr (std::is_same_v<T, int>) return ParameterType::Integer;
-    else if constexpr (std::is_same_v<T, bool>) return ParameterType::Boolean;
-    else if constexpr (std::is_same_v<T,Vec3>) return ParameterType::Vector;
-    else if constexpr (std::is_same_v<T,Tensor3>) return ParameterType::Tensor;
-    else if constexpr (std::is_same_v<T,std::vector<double>>) return ParameterType::Array;
-    else if constexpr (std::is_same_v<T,NumericTable>) return ParameterType::Table;
-    else return ParameterType::Word;
-}
-}
-
-// One declaration binds metadata and a C++ member (including nested members).
-// Defaults, ranges and templates stay in ParameterDescription, never in Config.
-// Parsing/binding happens once during initialization; loops read ordinary members.
-template<class Config> class ConfigurationDescription : public ModuleDescription {
-public:
-    template<class Value> class Option {
-        ConfigurationDescription& spec_;
-        std::size_t index_;
-        ParameterDescription& get() { return spec_.parameters.at(index_); }
-    public:
-        explicit Option(ConfigurationDescription& spec) : spec_(spec), index_(spec.parameters.size()-1) {}
-        Option& unit(std::string u) { get().unit=std::move(u); return *this; }
-        Option& description(std::string s) { get().explanation=std::move(s); return *this; }
-        Option& defaultValue(Value v) { get().required=false; get().default_value=std::move(v); return *this; }
-        Option& optional() { get().required=false; return *this; }
-        Option& defaultFrom(ParameterValue (*factory)(const ParameterValues&), std::string explanation) {
-            get().required=false;
-            get().default_value.reset();
-            get().default_factory=factory;
-            get().default_explanation=std::move(explanation);
-            return *this;
-        }
-        Option& example(Value v) { get().template_value=std::move(v); return *this; }
-        Option& min(double v) { get().minimum=v; get().exclusive_minimum=false; return *this; }
-        Option& max(double v) { get().maximum=v; get().exclusive_maximum=false; return *this; }
-        Option& positive() { get().minimum=0; get().exclusive_minimum=true; return *this; }
-        Option& choices(std::vector<std::string> v) { get().choices=std::move(v); return *this; }
-    };
-    template<class... Members> auto declare(ParameterDictionary dictionary,std::string key,Members... members) {
-        using Member=std::decay_t<decltype((std::declval<Config&>() .* ... .* members))>;
-        ParameterDescription p;
-        p.name=std::move(key); p.dictionary=dictionary;
-        bind(std::move(p),members...);
-        return Option<typename detail::ParameterMember<Member>::Type>(*this);
-    }
-    template<class... Members> auto physics(std::string key,Members... members) {
-        return declare(ParameterDictionary::Physics,std::move(key),members...);
-    }
-    template<class... Members> auto solution(std::string key,Members... members) {
-        return declare(ParameterDictionary::Solution,std::move(key),members...);
-    }
-    template<class... Members> void bind(ParameterDescription parameter, Members... members) {
-        using Member = std::decay_t<decltype((std::declval<Config&>() .* ... .* members))>;
-        using Value = typename detail::ParameterMember<Member>::Type;
-        parameter.type = detail::parameterType<Value>();
-        if constexpr (!detail::ParameterMember<Member>::optional) {
-            if (!parameter.required && !parameter.default_value && !parameter.default_factory)
-                throw std::invalid_argument("optional unset parameter needs an std::optional member: " + parameter.name);
-        }
-        bindings_.push_back([=](Config& config, const ParameterDescription& metadata, const ModuleParameters& values) {
-            const auto& input = metadata.dictionary == ParameterDictionary::Physics ? values.physics : values.solution;
-            auto& member = (config .* ... .* members);
-            if constexpr (detail::ParameterMember<Member>::optional) {
-                if (!input.contains(metadata.name)) { member.reset(); return; }
-            }
-            member = std::get<Value>(input.value(metadata.name));
-        });
-        parameters.push_back(std::move(parameter));
-    }
-    Config configuration(const ModuleParameters& values) const {
-        if (bindings_.size() != parameters.size())
-            throw std::logic_error("all configuration parameters must be declared with bind(): " + name);
-        Config result{};
-        for (std::size_t i = 0; i < bindings_.size(); ++i) bindings_[i](result, parameters[i], values);
-        return result;
-    }
-private:
-    std::vector<std::function<void(Config&, const ParameterDescription&, const ModuleParameters&)>> bindings_;
 };
 
 // Optional metadata-only registration for composable models without a top-level

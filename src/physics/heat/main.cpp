@@ -12,6 +12,10 @@ SolverResult runHeat(Case& problem) {
     const auto& spec = physics::heat::description();
     const auto config = problem.read.config(spec);
     const auto method = problem.read.methods().time;
+    const auto& physics = config.physics;
+    const double capacity = physics.number("density") * physics.number("heatCapacity");
+    const double conductivity = physics.number("conductivity");
+    const double source = physics.number("source");
 
     auto& T = problem.load.scalarField("T");
     auto temperature = problem.equation("temperature", T);
@@ -25,9 +29,9 @@ SolverResult runHeat(Case& problem) {
         if (method == TimeMethod::BDF2 && T_old.levels() >= 2)
             time::predict(T, T_old, method);
         temperature.reset();
-        temperature.ddt(config.density * config.heatCapacity, T_old);
-        temperature.diffusion(config.conductivity);
-        temperature.source(config.source);
+        temperature.ddt(capacity, T_old);
+        temperature.diffusion(conductivity);
+        temperature.source(source);
         const auto result = temperature.solve();
 
         problem.output.metric("T",result.relative_residual);
@@ -37,5 +41,5 @@ SolverResult runHeat(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration heat("heat", runHeat, &physics::heat::description());
+const SolverRegistration heat(physics::heat::description(), runHeat);
 }

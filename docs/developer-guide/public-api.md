@@ -8,6 +8,9 @@
 
 ```cpp
 const auto config = problem.read.config(spec);
+const double capacity = config.physics.number("capacity");
+const double conductivity = config.physics.number("conductivity");
+const double source = config.physics.number("source");
 auto& T = problem.load.cellScalar("T");
 auto equation = problem.equation("temperature", T);
 
@@ -18,9 +21,9 @@ problem.finalizeInitialization();
 while (!time.finished()) {
     time.advance();
     equation.reset();
-    equation.ddt(config.capacity, oldT);
-    equation.diffusion(config.conductivity);
-    equation.source(config.source);
+    equation.ddt(capacity, oldT);
+    equation.diffusion(conductivity);
+    equation.source(source);
     const auto result = equation.solve();
     if (!result.converged()) return SolverResult{result.status};
     problem.output.writeIfDue(time);
@@ -55,20 +58,22 @@ auto& sameP = problem.fields.cellScalar("p");
 
 名称在同一 Case 内唯一。重复创建会报错，已声明字段用 `problem.fields` 查询。数学表达式返回独立临时场，不会自动加入 Case 的输出字段。
 
-## 类型化配置
+## 参数配置
 
-`ConfigurationDescription` 同时声明参数类型、默认值、范围和 C++ 成员绑定：
+参数说明直接使用算例文件中的键名，不再定义另一份配置结构并逐成员绑定：
 
 ```cpp
-spec.physics("density", &Config::density)
-    .unit("kg/m^3").positive();
-spec.physics("conductivity", &Config::conductivity)
-    .unit("W/(m K)").defaultValue(0.1).min(0.0);
-spec.solution("coupling.maxIterations", &Config::iterations)
+spec.physicsNumber("density", "kg/m^3", "Constant fluid density.")
+    .positive().example(1.0);
+spec.physicsNumber("conductivity", "W/(m K)", "Thermal conductivity.")
+    .defaultValue(0.1).min(0.0);
+spec.solutionInteger("coupling.maxIterations", "Maximum iterations.")
     .defaultValue(100).min(1);
 ```
 
-随后用 `problem.read.config(spec)` 读取强类型配置。向量、张量、数值列表和 CSV 数值表均有对应参数类型。读到的字典按声明检查必需项、范围、选择值、依赖默认值及未使用设置。
+随后用 `problem.read.config(spec)` 读取参数集合。使用 `config.physics.number("density")` 或 `config.solution.integer("coupling.maxIterations")` 取值。向量、张量、数值列表和 CSV 数值表也有直接的类型化声明及读取方法。配置检查会检查必需项、范围、选择值、依赖默认值及未使用设置。
+
+建议在循环前把常用设置读取到局部变量中。算法循环保留方程步骤本身，参数键名也只需在读取位置出现一次。
 
 低层程序也可访问 `problem.read.physics()` 和 `problem.read.solution()`。通过 `word`、`number`、`integer`、`boolean`、`vector`、`tensor`、`array` 或 `table` 逐项读取。读取成功后该项才被标记为已消费。
 

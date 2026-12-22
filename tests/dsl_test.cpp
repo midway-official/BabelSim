@@ -101,18 +101,20 @@ void checkCase(const std::filesystem::path& path) {
     std::ofstream(path/"physics/input.bs")<<"gravity (0 -9.81 0)\nK (1 0 0 0 2 0 0 0 3)\nvalues (1 2 3 4)\nsourceTable data.csv\n";
     std::ofstream(path/"physics/data.csv")<<"time,value\n0,1\n2,3\n";
     std::ofstream(path/"case.bs")<<"solver heat\nphysics physics/input.bs\n";
-    struct Config {Vec3 g;Tensor3 K;std::vector<double> a;NumericTable source;int count;};
-    ConfigurationDescription<Config> spec;
+    ModuleDescription spec;
     spec.name="user";
-    spec.physics("gravity",&Config::g);
-    spec.physics("K",&Config::K);
-    spec.physics("values",&Config::a);
-    spec.physics("sourceTable",&Config::source);
-    spec.solution("iterations",&Config::count).defaultValue(42).min(1);
+    spec.physicsVector("gravity", "m/s^2", "Gravity vector.");
+    spec.physicsTensor("K", "W/(m*K)", "Conductivity tensor.");
+    spec.physicsArray("values", "1", "Scalar values.");
+    spec.physicsTable("sourceTable", "1", "Time-dependent source table.");
+    spec.solutionInteger("iterations", "Maximum correction count.").defaultValue(42).min(1);
     Case problem(path,"sample");
-    auto config=problem.read.config(spec);
-    require(config.g.y==-9.81 && config.K[1][1]==2 && config.a.size()==4 && config.count==42,"typed parameters");
-    require(config.source(-1)==1 && config.source(1)==2 && config.source(3)==3,"table interpolation and clamping");
+    const auto config=problem.read.config(spec);
+    const auto& source=config.physics.table("sourceTable");
+    require(config.physics.vector("gravity").y==-9.81 && config.physics.tensor("K")[1][1]==2 &&
+        config.physics.array("values").size()==4 && config.solution.integer("iterations")==42,
+        "typed parameters");
+    require(source(-1)==1 && source(1)==2 && source(3)==3,"table interpolation and clamping");
     auto& T=problem.load.cellScalar("T");
     auto& phi=problem.create.faceScalar("phi",5);
     problem.output.select(phi);
@@ -148,5 +150,5 @@ int main() {
         ("babelsim-dsl-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     checkCase(path);
     std::filesystem::remove_all(path);
-    std::cout<<"dsl_test: conservative BDF2, tensor diffusion, typed configuration, rollback and result I/O passed\n";
+    std::cout<<"dsl_test: conservative BDF2, tensor diffusion, typed parameters, rollback and result I/O passed\n";
 }

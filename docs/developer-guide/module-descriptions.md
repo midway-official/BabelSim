@@ -1,8 +1,8 @@
-# 模块描述、强类型配置与算例模板
+# 模块描述与参数配置
 
 [开发指南](README.md) · [新增求解器](extending-solvers.md) · [时间推进](time-integration.md)
 
-模块描述声明字段、参数、方程、时间格式和边界能力。每个求解器或模型把描述放在自己的目录中，配置结构、声明和求解代码可以就近阅读。`ConfigurationDescription<Config>` 将参数直接绑定到普通 C++ 配置成员，成员类型决定参数类型；解析、范围校验、Markdown、JSON Schema 和算例模板共用这些声明。物理公式仍由 C++ 显式编写。
+模块描述是求解器向框架说明输入、默认值、字段和方程的地方。它放在求解器自己的目录中。描述只登记框架需要检查、生成帮助和生成模板的信息，不创建一套与 `.bs` 键名相互映射的 C++ 配置结构。
 
 ## 查看描述与生成算例
 
@@ -10,123 +10,105 @@
 build/babelsim-solve -list
 build/babelsim-solve -describe heat
 build/babelsim-solve -describe piso -format json
-build/babelsim-solve -describe kOmega
-build/babelsim-solve -template heat -output work/describedHeat
-build/babelsim-solve -case work/describedHeat -run first
+build/babelsim-solve -template heat -output work/heat
+build/babelsim-solve -case work/heat -run first
 ```
 
-`-describe` 不构造 Case 或推进时间。heat、transport 的通用模板包括单单元立方体网格、输入场、physics、methods、solution、control、output、README 和 module.schema.json。生成器拒绝覆盖已有目录。必需参数的 `template_value` 是示范值，不会将参数变为可省略；methods/solution 生成底层要求的完整配置。
+`-describe` 不构造 Case 或推进时间。通用模板会生成字段、物理参数、数值设置、时间控制、输出设置、README 和配置 schema。必需参数的示范值只用于模板，不会令它变成可选项。模板适合验证 SDK 和时间推进，不代表空间精度或工程物理验证。
 
-模板默认均匀源和零梯度边界；transport 的初始 U 为零，可检查 `C=S*t/storage`。它们用于验证 SDK 和时间推进流程，不代表空间精度或工程物理验证。流动/RANS 提供描述，通用模板不替代具体流动算例的设计。
+## 直接声明参数
 
-## 一份声明同时绑定参数和成员
-
-配置结构体只声明类型，不重复存放默认值、范围或解析代码：
+参数在声明处写出它在 `.bs` 文件里的确切键名、类型和说明。无需先定义 `Config` 结构体，再重复绑定成员：
 
 ```cpp
-struct ScalarConfig {
-    struct Material { double diffusivity; } material;
-    int corrections;
-    std::optional<int> optionalLimit;
-};
-
-ConfigurationDescription<ScalarConfig> spec;
-spec.name = "myScalar";
-spec.explanation = "Unit-capacity scalar diffusion.";
-spec.addScalarField("C", "1", "Concentration.");
-spec.physics("diffusivity", &ScalarConfig::material, &ScalarConfig::Material::diffusivity)
-    .unit("m^2/s").defaultValue(0.01).min(0).description("Nonnegative scalar diffusion coefficient.");
-spec.solution("corrections", &ScalarConfig::corrections)
-    .defaultValue(1).min(1).description("Number of explicit correction passes.");
-spec.solution("optionalLimit", &ScalarConfig::optionalLimit)
-    .optional().min(1).description("Optional solver-controlled limit.");
-spec.addEquation("concentration", "C", {"diffusion"}, "Scalar equation.");
-spec.time_methods = {TimeMethod::Euler, TimeMethod::BDF2};
-spec.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
-spec.supports_case_template = true;
-```
-
-在求解器中：
-
-```cpp
-const auto config = problem.read.config(spec);
-auto& C = problem.load.scalarField("C");
-auto equation = equ::createEquation(problem, spec.equation("concentration"), C);
-time::HistoryGroup histories;
-auto& oldC = histories.addHistory(C);
-auto clock = problem.timeStepper();
-problem.finalizeInitialization();
-// 循环直接使用 config.material.diffusivity / config.corrections。
-```
-
-double/int/bool/string 成员分别决定 number/integer/boolean/word 参数类型。嵌套成员绑定提供分组补全，不改变 `.bs` 配置文件结构。无默认值的可选参数必须绑定 `std::optional<T>`；缺省值保持 unset，由具体算法决定。Config 不持有 Field、Equation 或指向自身成员的引用，复制/移动不会改变方程绑定。
-
-运行时仅在初始化解析和绑定一次。循环读取普通成员，不进行参数键查找或动态解释。所有配置参数应通过 `bind()` 登记；直接向 typed description 的 parameters 添加未绑定项，会在读取强类型配置时被拒绝。底层动态工具仍可使用 `ModuleDescription` 与 `problem.read.parameters(spec)`。
-
-## 为外部求解器声明描述
-
-新求解器定义自己的配置结构和描述，不需要 include 或复制内置求解器描述：
-
-```cpp
-struct HeatConfig { double density, heatCapacity, conductivity, source; };
-
-const ConfigurationDescription<HeatConfig>& description() {
-    static const ConfigurationDescription<HeatConfig> spec = [] {
-        ConfigurationDescription<HeatConfig> result;
-        result.name = "customHeat";
-        result.explanation = "My heat-conduction solver.";
-        result.addScalarField("T", "K", "Temperature.");
-        result.physics("density", &HeatConfig::density).unit("kg/m^3").positive().example(1);
-        result.physics("heatCapacity", &HeatConfig::heatCapacity).unit("J/(kg*K)").positive().example(1);
-        result.physics("conductivity", &HeatConfig::conductivity).unit("W/(m*K)").min(0).example(0.1);
-        result.physics("source", &HeatConfig::source).unit("W/m^3").defaultValue(0).example(1);
-        result.addEquation("temperature", "T", {"diffusion"}, "Heat conduction equation.");
-        result.time_methods = {TimeMethod::Euler, TimeMethod::BDF2};
-        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
-        result.supports_case_template = true;
-        return result;
-    }();
+ModuleDescription makeDescription() {
+    ModuleDescription spec;
+    spec.solver("myScalar", "Transient scalar diffusion.",
+                {TimeMethod::Euler, TimeMethod::BDF2});
+    spec.addScalarField("C", "1", "Concentration.");
+    spec.physicsNumber("diffusivity", "m^2/s", "Scalar diffusion coefficient.")
+        .min(0).example(0.01);
+    spec.physicsNumber("source", "1/s", "Uniform source.")
+        .defaultValue(0.0).example(0.1);
+    spec.solutionInteger("coupling.maxIterations", "Maximum outer iterations.")
+        .defaultValue(100).min(1);
+    spec.addEquation("transport", "C", {"diffusion"}, "Scalar equation.");
     return spec;
 }
-const SolverRegistration registration("customHeat", runCustomHeat, &description());
 ```
 
-字段通过 `addScalarField`、`addVectorField` 和 `addFaceScalarField` 按名称声明，方程通过 `addEquation` 声明。修正场可直接写成 `addScalarField(..., FieldRole::Work).correctionOf("p")`。配置使用 `physics` 或 `solution` 绑定到成员，再用短链设置默认值、单位和范围。注册对象引用的描述应为静态生命周期。[external_heat.cpp](../examples/external_heat.cpp) 是完整示例，[coupled_scalar.cpp](../examples/coupled_scalar.cpp) 演示多方程配置。外部程序使用同一个 `runApplication`，即可使用 describe/template 命令。
+数值参数的单位和说明紧跟在键名后面。`defaultValue` 表示运行时可省略，`example` 只给模板提供一个示范值。范围与允许选项用 `.min()`、`.max()`、`.positive()` 和 `.oneOf()` 表达。
 
-## 字段角色与初始化来源
+支持的声明入口如下：
 
-所有命名场由 Case 持有，不存在需要求解器作者选择的局部/全局命名场。角色和初值来源是描述信息，不能改变数学 Field 的计算语义。
-
-| 属性 | 取值与含义 |
+| 声明 | `.bs` 值类型 |
 | --- | --- |
-| role | Input：模块输入；Output：模型或求解器输出；Work：工作/修正场 |
-| initialization | File：从场文件加载；Provided：宿主已经准备；Constant：代码给定常量；Computed：代码计算；CorrectionField：从物理场建立修正边界 |
-| source_field | CorrectionField 的原始物理场名称 |
-| type / location | scalar/vector/tensor 与 cell/face，初始化检查要求匹配 |
+| `physicsNumber` / `solutionNumber` | 数值 |
+| `physicsInteger` / `solutionInteger` | 整数 |
+| `physicsBoolean` / `solutionBoolean` | 布尔值 |
+| `physicsWord` / `solutionWord` | 字符串选项 |
+| `physicsVector` / `solutionVector` | 三维向量 |
+| `physicsTensor` / `solutionTensor` | 3×3 张量 |
+| `physicsArray` / `solutionArray` | 数值列表 |
+| `physicsTable` / `solutionTable` | CSV 数值表 |
 
-例如 RANS 的 U、phi 和 muEffective 由宿主提供；mut 是模型输出。SIMPLE 的 pPrime 是 Case 持有的 Work，来源为 CorrectionField，source_field 为 p。文档与 JSON 同时输出角色和来源；模板仅为 File 来源生成初值文件。场的输出选择由 `problem.output.select(field)` 和 output.bs 共同控制，用户配置具有最终优先级。
+通常，求解器需要的每个可配置参数声明一次即可。方程、字段和参数仍然由求解器目录中的 `description.cpp` 管理，物理计算过程仍然写在 `main.cpp`。
 
-常量数值、初值公式和物理有效性仍由显式 C++ 初始化与模型检查负责。描述不执行表达式，也不能仅凭“有场值”判断物理初值正确。
+## 在求解器里读取
 
-## 默认值、依赖与组合约束
+```cpp
+const auto config = problem.read.config(description());
+const double diffusivity = config.physics.number("diffusivity");
+const double source = config.physics.number("source");
+const int maxIterations = config.solution.integer("coupling.maxIterations");
+```
 
-| 描述属性 | 语义 |
+`config.physics` 与 `config.solution` 使用和 `.bs` 文件相同的键名，并提供 `number`、`integer`、`boolean`、`word`、`vector`、`tensor`、`array` 和 `table` 读取方法。读取结果保存在轻量的参数集合中，不需要配置结构体或字段绑定。建议在时间循环之前读取并保存常用值，让循环直接呈现方程步骤。
+
+```cpp
+while (!time.finished()) {
+    time.advance();
+    equation.reset();
+    equation.ddt(1.0, history);
+    equation.diffusion(diffusivity);
+    equation.source(source);
+    const auto result = equation.solve();
+    if (!result.converged()) return SolverResult{result.status};
+    problem.output.writeIfDue(time);
+}
+```
+
+参数缺失、类型错误、超出范围、字符串选项不支持以及未声明/未使用的设置会在配置检查中给出带文件位置的诊断。`-show-config` 可用于查看最终解析值和来源。
+
+## 默认值与组合约束
+
+| 配置项 | 含义 |
 | --- | --- |
-| required | 必需参数必须由字典提供，不能同时有运行时默认值 |
-| default_value | 类型正确的缺省值；integer 用 int，number 用 double |
-| template_value | 教程示范值，不改变必需性 |
-| minimum / maximum / exclusive_minimum / exclusive_maximum | 数值范围及端点 |
-| choices | word 的允许值 |
-| defaultFrom / default_explanation | 按声明顺序从同一字典中先前的有效值计算默认值，并给出公式说明 |
+| `defaultValue(value)` | 缺少 `.bs` 项时使用该值，参数变为可选 |
+| `example(value)` | 只作为模板示范值，参数仍可保持必需 |
+| `optional()` | 允许未设置，不提供默认值 |
+| `min` / `max` / `positive` | 检查数值范围 |
+| `oneOf({...})` | 限制字符串选项 |
+| `defaultFrom(function, explanation)` | 根据同一字典中其他值计算默认值 |
+| `parameter_constraints` | 声明两个数值参数间的大小或相等关系 |
 
-SA 的 saCw1 仍从 saCb1/saCb2/saKappa/saSigma 计算；PISO 的 maxCorrectors 和初始非正交修正次数同样复用依赖默认值。turbulenceCorrectors 保持 optional，由宿主按模型与耦合策略计算，不重复声明描述默认值。
+依赖默认值仅用于少数确实依赖其他设置的算法参数。普通参数直接使用 `defaultValue`。带条件的算法组合规则仍由对应求解器在初始化时检查。
 
-`parameter_constraints` 声明两个数值参数的 <=、>= 或 == 关系；双方有效值都存在时检查。`time_methods` 与 `compatible_solvers` 在前端和实际模块读取时检查。复杂的条件耦合规则仍由宿主显式检查，limitations 保存开发者需要理解的限制。复用 RANS 到自定义宿主时，明确扩展 compatible_solvers 并满足场与时间契约。
+## 字段与方程
 
-## 前端检查与初始化完成
+`solver(name, help, timeMethods)` 设置求解器名称、说明和允许的时间方法。字段通过 `addScalarField`、`addVectorField`、`addFaceScalarField` 等入口声明，方程通过 `addEquation` 声明。修正场可以用 `.correctionOf("p")` 标出其来源。
 
-注册描述的前端 `validateModuleConfiguration` 检查参数、场文件头/边界及完整数值配置，不加载字段，不消费实际方程的数值选项，不关闭声明阶段。
+| 字段元数据 | 语义 |
+| --- | --- |
+| Input | 从算例读取 |
+| Output | 求解器或模型计算后可输出 |
+| Work | 内部工作字段，例如压力修正 |
+| File | 从场文件读取 |
+| Computed | 由算法计算 |
+| CorrectionField | 从指定物理场创建修正边界 |
 
-实际 `problem.read.config/parameters` 登记本次使用的模块。所有字段、方程和物理初值准备好后，调用 `problem.finalizeInitialization()` 检查必需场及类型/位置、来源、修正场来源、方程未知量与离散项、边界能力及未消费配置，然后关闭资源声明。它不保存历史、不推进时间、不求解，也不替代模型的物理初始化检查。没有描述的低层自定义算法仍须显式完成初始化，保留配置消费与资源阶段检查。
+场元数据用于配置检查和模板生成，不改变数学运算。RANS 模型的输入场、输出场和宿主提供的场都在模型自己的描述文件中声明。
 
-验收命令：`make test-descriptions`、`make test-external` 和文档的 `verify_examples.py`。它们分别检查描述/模板/错误诊断、SDK 链接和实际外部程序使用。
+前端的 `validateModuleConfiguration` 检查参数、时间方法、场文件头/边界和数值配置。实际求解中，`problem.read.config(spec)` 读取并登记参数；全部字段、方程和物理初值准备后，调用 `problem.finalizeInitialization()` 检查字段/方程绑定、边界能力和未消费配置，并结束声明阶段。该调用不推进时间、不保存历史，也不替代模型的物理初始化。
+
+验收命令包括 `make test-descriptions`、`make test-external` 和开发示例验证脚本。

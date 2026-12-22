@@ -4,12 +4,6 @@
 
 namespace babelsim::physics::transport {
 
-struct Config {
-    double storage;
-    double diffusivity;
-    double source;
-};
-
-const ConfigurationDescription<Config>& description();
+const ModuleDescription& description();
 
 } // namespace babelsim::physics::transport

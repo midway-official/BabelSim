@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     run("mpic++", "solver.o", "libbabelsim.a", *PETSC_LINK,
         "-o", "external-solver", cwd=work)
 
-    # 一个带强类型描述的新模块从独立目录仅用公开 SDK 头文件编译并运行。
+    # 一个按算例键名声明参数的新模块从独立目录仅用公开 SDK 头文件编译并运行。
     shutil.copytree(ROOT / "src/physics/scalar_decay", work / "scalar_decay")
     decay_objects = []
     for source in sorted((work / "scalar_decay").glob("*.cpp")):
@@ -125,7 +125,6 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     shutil.copytree(ROOT / "src/physics/simple", work / "simple")
     (work / "RANS").mkdir()
     shutil.copy(ROOT / "src/physics/RANS/api.h", work / "RANS/api.h")
-    shutil.copy(ROOT / "src/physics/RANS/config.h", work / "RANS/config.h")
     simple_objects = []
     for source in sorted((work / "simple").glob("*.cpp")):
         output = source.with_suffix(".o")

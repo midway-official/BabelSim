@@ -1,29 +1,26 @@
 #include "description.h"
 
 namespace babelsim::physics::scalar_decay {
+namespace {
+ModuleDescription makeDescription() {
+    ModuleDescription result;
+    result.solver("scalarDecay", "Transient diffusion and first-order decay of a scalar.",
+                  {TimeMethod::Euler});
+    result.addScalarField("C", "1", "Scalar concentration.").template_value = "1";
+    result.physicsNumber("diffusivity", "m^2/s", "Scalar diffusion coefficient.")
+        .min(0).example(0.01);
+    result.physicsNumber("decayRate", "1/s", "First-order decay rate.")
+        .min(0).example(2.0);
+    result.physicsNumber("source", "1/s", "Uniform scalar source.")
+        .defaultValue(0.0).example(0.1);
+    result.addEquation("decay", "C", {"diffusion"},
+                       "dC/dt - div(D*grad(C)) + decayRate*C = source.");
+    return result;
+}
+} // namespace
 
-const ConfigurationDescription<Config>& description() {
-    static const ConfigurationDescription<Config> spec = [] {
-        ConfigurationDescription<Config> result;
-        result.name = "scalarDecay";
-        result.explanation = "Transient diffusion and first-order decay of a scalar.";
-        result.addScalarField("C", "1", "Scalar concentration.").template_value = "1";
-        result.physics("diffusivity", &Config::diffusivity)
-            .unit("m^2/s").min(0).example(0.01)
-            .description("Scalar diffusion coefficient.");
-        result.physics("decayRate", &Config::decay_rate)
-            .unit("1/s").min(0).example(2)
-            .description("First-order decay rate.");
-        result.physics("source", &Config::source)
-            .unit("1/s").defaultValue(0).example(0.1)
-            .description("Uniform scalar source.");
-        result.addEquation("decay", "C", {"diffusion"},
-            "dC/dt - div(D*grad(C)) + decayRate*C = source.");
-        result.time_methods = {TimeMethod::Euler};
-        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
-        result.supports_case_template = true;
-        return result;
-    }();
+const ModuleDescription& description() {
+    static const ModuleDescription spec = makeDescription();
     return spec;
 }
 
