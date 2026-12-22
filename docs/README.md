@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [用户手册](user-guide/README.md) · [配置参考](reference/README.md) · [开发指南](developer-guide/README.md) · [可运行示例](examples/README.md)
 
-本目录是随 BabelSim 源码交付的现行产品文档，按使用、查询和开发任务组织。内容与当前源码一起维护；本轮接口核对日期为 2026-10-10。终端命令默认在项目根目录执行。
+本目录是随 BabelSim 源码交付的现行产品文档，按使用、查询和开发任务组织。内容与当前源码一起维护；本轮接口核对日期为 2026-12-22。终端命令默认在项目根目录执行。
 
 ## 选择阅读路线
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 第一次安装与使用 | [安装](user-guide/installation.md) → [首次运行](user-guide/quick-start.md) → [结果处理](user-guide/results-and-restart.md) |
 | 建立自己的计算 | [算例管理](user-guide/case-management.md) → [网格/边界](user-guide/mesh-and-boundaries.md) → [模型](user-guide/models.md) → [数值](user-guide/numerics.md) → [运行](user-guide/running-and-parallel.md) |
-| 编写或接入新求解器 | [架构](developer-guide/architecture.md) → [公开 API](developer-guide/public-api.md) → [完整开发示例](developer-guide/extending-solvers.md) → [验证](developer-guide/verification.md) |
+| 编写或接入新求解器 | [架构](developer-guide/architecture.md) → [公开 API](developer-guide/public-api.md) → [配置与单文件求解器](developer-guide/configuration-and-single-file-solvers.md) → [验证](developer-guide/verification.md) |
 | 准备软件交付 | [安装](user-guide/installation.md) → [交付与验收](user-guide/delivery.md) → [文档维护](developer-guide/documentation.md) |
 
 ## 目录结构
@@ -47,7 +47,7 @@ docs/
 
 参数查询集中在[参考目录](reference/README.md)：[命令行](reference/command-line.md)、[算例字典](reference/dictionaries.md)、[物理参数](reference/physical-models.md)、[数值配置](reference/numerical-controls.md)、[文件格式](reference/file-formats.md)。
 
-开发内容集中在[开发指南](developer-guide/README.md)：[架构](developer-guide/architecture.md)、[公开 API](developer-guide/public-api.md)、[新增求解器](developer-guide/extending-solvers.md)、[验证](developer-guide/verification.md)、[性能测量](developer-guide/performance.md)、[分区模型](developer-guide/partitioning.md)、[文档维护](developer-guide/documentation.md)。
+开发内容集中在[开发指南](developer-guide/README.md)：[架构](developer-guide/architecture.md)、[公开 API](developer-guide/public-api.md)、[配置与单文件求解器](developer-guide/configuration-and-single-file-solvers.md)、[新增求解器](developer-guide/extending-solvers.md)、[验证](developer-guide/verification.md)、[性能测量](developer-guide/performance.md)、[分区模型](developer-guide/partitioning.md)、[文档维护](developer-guide/documentation.md)。
 
 [示例目录](examples/README.md)提供完整可执行文件：小型热/输运/流动算例生成、公开接口热求解器、双场耦合、独立 SDK 工程、单单元原生网格与自动验收。
 

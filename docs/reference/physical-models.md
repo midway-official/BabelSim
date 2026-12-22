@@ -37,13 +37,13 @@
 
 ## RANS 共用控制
 
-| 配置位置与键 | 默认 | 约束 |
+| 配置位置与键 | 示例值 | 约束 |
 | --- | --- | --- |
-| solution `turbulenceRelaxation` | `0.7` | `(0, 1]` |
-| solution `turbulenceTolerance` | `1e-6` | 正数 |
+| solution `turbulence.relaxation` | `1.0` | `(0, 1]`，瞬态单次湍流校正必须为 `1` |
+| solution `convergence.turbulence` | `1e-6` | 正数 |
 | physics `maxTurbulentViscosityRatio` | `1e5` | 正数 |
 
-这些模型控制仅在相应模型启用并读取时使用。模型会限制输运量与黏度，工程验证应记录限幅影响，而不能将限幅后数值有限视为物理充分验证。
+这些参数仅在相应模型启用并读取时使用。启用 SA、kOmega 或 kEpsilon 时，应在 `solution.bs` 中提供 `turbulence { relaxation ... }` 和 `convergence { turbulence ... }`。模型会限制输运量与黏度，工程验证应记录限幅影响，而不能将限幅后数值有限视为物理充分验证。
 
 ## kOmega：Wilcox1988m
 

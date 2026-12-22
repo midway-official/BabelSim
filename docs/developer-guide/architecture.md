@@ -28,7 +28,7 @@ flowchart TB
 | ComputeBackend | [compute_backend.h](../../src/internal/compute_backend.h)、[discrete_equation.h](../../src/internal/discrete_equation.h) | 整场同步、批量归约和标量/向量线性求解契约 |
 | Backend | [src/backend](../../src/backend/)、[src/parallel](../../src/parallel/) | 通信、分区、halo、矩阵映射、线性求解与预条件器复用 |
 | Runtime | [src/runtime](../../src/runtime/)、[case.h](../../include/babelsim/case.h)、[application.h](../../include/babelsim/application.h) | 对象生命周期、活动执行环境、时间状态、应用会话和性能聚合 |
-| IO | [src/io](../../src/io/) | 输入解析、结果输出、描述/监控/性能报告渲染及后处理 |
+| IO | [src/io](../../src/io/) | 输入解析、结果输出、算例报告/监控/性能报告渲染及后处理 |
 | Core | [src/core](../../src/core/)、[src/geometry](../../src/geometry/)、[mesh.h](../../include/babelsim/mesh.h)、[field.h](../../include/babelsim/field.h)、[vector.h](../../include/babelsim/vector.h) | 网格、场、向量/张量及求解控制等基础数据结构和校验 |
 
 Frontend 的声明安装在 `include/babelsim`，数学实现集中于 Discretization。ComputeBackend 是框架内部接口，后端替换通过构建选择实现。Backend 的通信和线性代数实现分别位于 `src/parallel` 与 `src/backend`。图中实线表示调用或对象管理关系，虚线表示接口实现。
@@ -37,7 +37,7 @@ Frontend 的声明安装在 `include/babelsim`，数学实现集中于 Discretiz
 
 Physics 和外部求解器使用 `include/babelsim`。它们不访问 `src/internal`、PETSc/MPI/Eigen 头、CSR 布局、Field 原始数组或另一求解器的私有实现。同步、分区及稀疏格式由内部执行层处理。外部源文件可用普通 g++ 只加 `-Iinclude` 编译，链接阶段使用匹配的 MPI 与 PETSc 库。
 
-Runtime 协调初始化，IO 解析字典并返回类型化值，公开 math/equ 接收 `OperatorOptions` / `EquationControl`。应用预检解析的参数在求解器读取同一描述时交付一次。独立描述校验入口继续可用。
+Runtime 协调初始化，IO 解析字典并返回类型化值，公开 math/equ 接收 `OperatorOptions` / `EquationControl`。求解器从 `problem.read` 读取实际使用的设置，`finalizeInitialization()` 统一检查字段、方程、边界和未消费配置。`-check` 与 `-show-config` 复用这条初始化路径，不需要单独的求解器描述文件。
 
 `runtime.h`、`parallel.h`、`mpi_support.h`、`parallel_writer.h`、`operators.h` 与 `discrete_equation.h` 位于 `src` 内部目录。公开头的项目依赖全部位于安装的 include 目录。
 
@@ -53,7 +53,6 @@ ComputeBackend 的一次虚调用对应整场同步、批量归约或一个线�
 | [distributed_mesh_reader.h](../../src/io/distributed_mesh_reader.h)、[distributed_mesh.cpp](../../src/parallel/distributed_mesh.cpp) | IO 提供网格读取函数，Backend 在根进程上调用并分发分区和错误 |
 | [runtime/case.cpp](../../src/runtime/case.cpp) | Case 构造、环境关联、时间与写出生命周期 |
 | [case_fields.cpp](../../src/runtime/case_fields.cpp) | 场注册、加载/创建/查找、输出选择和修正源 |
-| [case_parameters.cpp](../../src/runtime/case_parameters.cpp) | 描述预检、已解析参数交付和模块登记 |
 | [case_equations.cpp](../../src/runtime/case_equations.cpp) | 方程名称、未知场身份和离散项绑定 |
 | [case_validation.cpp](../../src/runtime/case_validation.cpp) | 初始化完整性、模块约束和配置消费校验 |
 | [case_state.h](../../src/runtime/case_state.h) | Case 私有所有权记录和生命周期状态 |
@@ -73,7 +72,7 @@ ComputeBackend 的一次虚调用对应整场同步、批量归约或一个线�
 
 Case 拥有 Mesh 和命名场。每个 FieldRecord 保存名称、类型明确的 owning pointer、初始化来源、输出选择和修正源，注册表扩容保持场地址稳定。`problem.load`、`problem.create`、`problem.fields` 分别负责加载、创建、查找，统一返回场引用。修正场通过 `problem.create.correctionField` 创建并归 Case 管理。同名 create 会报告重复初始化。配置访问集中在 `problem.read`。Equation 绑定确定的未知场并拥有独立装配状态。`HistoryGroup::addHistory` 创建的历史绑定登记时的原场，独立创建的 History 可保存布局兼容的快照。
 
-初始化按依赖排列：读取描述过的参数 → 加载/创建场 → 从描述绑定方程 → 计算物理初值并构造模型 → 用 `problem.timeStepper()` 登记时间历史和回滚状态 → `problem.finalizeInitialization()` → 主循环。该入口检查配置消费、描述要求的场及方程绑定、类型/位置、初始化来源和边界能力，成功后关闭资源声明。它不推进时间或求解，主循环显式调用 `advance()` 或使用 `beginStep()` 事务。
+初始化按依赖排列：读取求解器实际需要的参数 → 加载/创建场 → 绑定方程与离散项 → 计算物理初值并构造模型 → 用 `problem.timeStepper()` 登记时间历史和回滚状态 → `problem.finalizeInitialization()` → 主循环。该入口检查配置消费、字段及方程绑定、类型/位置、初始化来源和边界能力，成功后关闭资源声明。它不推进时间或求解，主循环显式调用 `advance()` 或使用 `beginStep()` 事务。
 
 RunTime 在字段与 Mesh 之前析构，保证后端和工作区销毁时依赖仍有效。Equation、History 和临时 Field 应在其 Case/网格仍有效时销毁。同一求解线程支持一个活动 RunTime，多算例可采用顺序生命周期。应用协调 MPI 会话，PETSc 结束回调在 BabelSim 拥有其初始化时登记。
 

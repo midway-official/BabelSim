@@ -123,7 +123,7 @@ Snapshot 重启只恢复选择的场值。Checkpoint 还保存已登记的时间
 
 ## 相关接口
 
-- [配置与单文件求解器](module-descriptions.md) 介绍算例组织、参数读取和方法块。
+- [配置与单文件求解器](configuration-and-single-file-solvers.md) 介绍算例组织、参数读取和方法块。
 - [时间推进与关联历史](time-integration.md) 介绍 BDF2、时间历史和拒绝重试。
 - [新增与调用求解器](extending-solvers.md) 介绍注册、独立工程和运行。
 - [完整示例](../examples/external_heat.cpp) 展示一个可编译的热传导求解器。

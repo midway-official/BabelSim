@@ -8,10 +8,17 @@ CASE=Path(__file__).resolve().parent
 REPO=CASE.parents[1]
 EXPERIMENTS=[
  ('bdf2_dt005',.005,{},{}),
- ('bdf2_dt005_one_corrector',.005,{}, {'nCorrectors':'1'}),
+ ('bdf2_dt005_one_corrector',.005,{}, {'coupling': {'nCorrectors':'1'}}),
  ('euler_dt005',.005,{'time':'euler'},{}),
- ('bdf2_dt005_limited',.005,{'equation.momentum.diffusion':'limitedCorrected','equation.pressureCorrection.diffusion':'limitedCorrected'},{}),
- ('bdf2_dt005_upwind',.005,{'equation.momentum.convection':'upwind'},{}),
+ ('bdf2_dt005_limited',.005,{
+     'equation': {
+         'momentum': {'diffusion':'limitedCorrected'},
+         'pressureCorrection': {'diffusion':'limitedCorrected'},
+     },
+ },{}),
+ ('bdf2_dt005_upwind',.005,{
+     'equation': {'momentum': {'convection':'upwind'}},
+ },{}),
  ('bdf2_dt002',.002,{},{}),
 ]
 
@@ -31,15 +38,28 @@ def set_block_value(text, block_name, key, value):
   lines[found]=replacement
  return '\n'.join(lines)+'\n'
 
+def set_top_level_value(text, key, value):
+ lines=text.splitlines()
+ found=next((i for i,line in enumerate(lines)
+             if line.strip().split(maxsplit=1)[0:1]==[key]),None)
+ replacement=f'{key} {value}'
+ if found is None:
+  lines.append(replacement)
+ else:
+  lines[found]=replacement
+ return '\n'.join(lines)+'\n'
+
 def replace(text,changes):
- for name,value in changes.items():
-  parts=name.split('.')
-  if len(parts)==3 and parts[0]=='equation':
-   text=set_block_value(text,'equation '+parts[1],parts[2],value)
-  elif name in {'nCorrectors','maxCorrectors','coupling'}:
-   text=set_block_value(text,'coupling',name,value)
+ for scope, values in changes.items():
+  if scope == 'time':
+   text=set_top_level_value(text,'time',values)
+  elif scope == 'equation':
+   for equation, options in values.items():
+    for key, value in options.items():
+     text=set_block_value(text,'equation '+equation,key,value)
   else:
-   raise ValueError(f'unsupported setting {name}')
+   for key, value in values.items():
+    text=set_block_value(text,scope,key,value)
  return text
 
 def main(experiments=EXPERIMENTS, report_name="stability_study"):

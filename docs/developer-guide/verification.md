@@ -26,7 +26,7 @@
 | `make test-workflow` | 新求解器工作流、Case 编程、时间序列、后处理 |
 | `make test-external` | 仓库外公开 include 编译/链接与负向 API 检查 |
 | `make test-backend` | 无 PETSc 的替换后端构建正式 CLI，并运行 Heat 工作流 |
-| `make test-case-templates` | 描述预检、初始化绑定、JSON/Markdown 和教程模板 |
+| `make test-case-templates` | 配置预检查、初始化绑定、JSON/Markdown 和教程模板 |
 | `make test-rans` | RANS 方程、模型常数和执行 |
 | `make test-scalar-time` | 实际热/输运 Euler/BDF2 时间阶 |
 | `make test-simple-parallel` | SIMPLE 系列案例串并行一致性 |
