@@ -438,7 +438,7 @@ using TensorField = Field<Tensor3>;
 // 根据原 Field 的边界生成增量/修正 Field 的齐次边界：固定值变为零固定值，
 // symmetry 保持 symmetry，其余边界对应零法向梯度。返回值用于判断方程是否需要参考点。
 template <typename T>
-bool setHomogeneousCorrectionBoundaries(
+bool setCorrectionBoundaries(
     Field<T>& correction,
     const Field<T>& reference)
 {

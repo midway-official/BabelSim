@@ -44,7 +44,7 @@ int main() {
     require(near(boundaryFaceValue(scalar, zmin), 2.0), "scalar symmetry failed");
 
     ScalarField correction(mesh, FieldLocation::Cell, "phiPrime");
-    const bool has_fixed_value = setHomogeneousCorrectionBoundaries(correction, scalar);
+    const bool has_fixed_value = setCorrectionBoundaries(correction, scalar);
     require(has_fixed_value, "fixed scalar boundary was not detected");
     require(
         correction.boundary(static_cast<Index>(0)).type == BoundaryType::FixedValue &&

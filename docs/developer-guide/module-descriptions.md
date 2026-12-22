@@ -109,11 +109,11 @@ const ConfigurationDescription<builtin::HeatConfig>& description() {
 | 属性 | 取值与含义 |
 | --- | --- |
 | role | Input：模块输入；Output：模型或求解器输出；Work：工作/修正场 |
-| initialization | File：从场文件加载；Provided：宿主已经准备；Constant：代码给定常量；Computed：代码计算；HomogeneousCorrection：从物理场建立齐次修正边界 |
-| source_field | HomogeneousCorrection 的原始物理场名称 |
+| initialization | File：从场文件加载；Provided：宿主已经准备；Constant：代码给定常量；Computed：代码计算；CorrectionField：从物理场建立修正边界 |
+| source_field | CorrectionField 的原始物理场名称 |
 | type / location | scalar/vector/tensor 与 cell/face，初始化检查要求匹配 |
 
-例如 RANS 的 U、phi 和 muEffective 由宿主提供；mut 是模型输出。SIMPLE 的 pPrime 是 Case 持有的 Work，来源为 HomogeneousCorrection，source_field 为 p。文档与 JSON 同时输出角色和来源；模板仅为 File 来源生成初值文件。场的输出选择由 `problem.output.select(field)` 和 output.bs 共同控制，用户配置具有最终优先级。
+例如 RANS 的 U、phi 和 muEffective 由宿主提供；mut 是模型输出。SIMPLE 的 pPrime 是 Case 持有的 Work，来源为 CorrectionField，source_field 为 p。文档与 JSON 同时输出角色和来源；模板仅为 File 来源生成初值文件。场的输出选择由 `problem.output.select(field)` 和 output.bs 共同控制，用户配置具有最终优先级。
 
 常量数值、初值公式和物理有效性仍由显式 C++ 初始化与模型检查负责。描述不执行表达式，也不能仅凭“有场值”判断物理初值正确。
 

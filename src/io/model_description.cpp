@@ -54,8 +54,8 @@ const char* initializationName(FieldInitialization source) {
         return "constant";
     case FieldInitialization::Computed:
         return "computed";
-    case FieldInitialization::HomogeneousCorrection:
-        return "homogeneousCorrection";
+    case FieldInitialization::CorrectionField:
+        return "correctionField";
     }
     throw std::invalid_argument("invalid field initialization source");
 }
@@ -349,7 +349,7 @@ void validateModuleDescription(const ModuleDescription& description) {
         fieldTypeName(field.type);
         fieldRoleName(field.role);
         initializationName(field.initialization);
-        if (field.initialization == FieldInitialization::HomogeneousCorrection &&
+        if (field.initialization == FieldInitialization::CorrectionField &&
             std::none_of(description.fields.begin(), description.fields.end(),
                          [&](const FieldDescription& source) {
                              return source.name == field.source_field &&

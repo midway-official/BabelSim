@@ -122,9 +122,9 @@ public:
         ScalarField& faceScalarField(const std::string& name, double initial = 0.0);
         VectorField& faceVectorField(const std::string& name, Vec3 initial = {});
         TensorField& faceTensorField(const std::string& name, Tensor3 initial = {});
-        // Zero cell field, with the existing homogeneous correction boundary
-        // mapping. Registered and owned exactly like every other created field.
-        ScalarField& homogeneousCorrection(const ScalarField& original, const std::string& name);
+        // Zero cell field with correction boundaries derived from the original.
+        // Registered and owned exactly like every other created field.
+        ScalarField& correctionField(const ScalarField& original, const std::string& name);
     };
     class Fields {
         friend class Case;

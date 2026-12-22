@@ -93,7 +93,7 @@ SolverResult runPiso(Case& problem) {
     auto& U = problem.load.vectorField("U");
     auto& p = problem.load.scalarField("p");
     auto& phi = problem.create.faceScalarField("phi");
-    auto& pPrime = problem.create.homogeneousCorrection(p, "pPrime");
+    auto& pPrime = problem.create.correctionField(p, "pPrime");
     auto momentumEquation = equ::createEquation(problem, spec.equation("momentum"), U);
     const auto pressureControl = readEquationControl(problem, spec.equation("pressureCorrection"), p);
     equ::ScalarDiffusion pressureEquation(p, pressureControl, "diffusion");
@@ -126,7 +126,7 @@ SolverResult runPiso(Case& problem) {
             potentialEquation.reset();
             equ::laplacian(potentialEquation, 1.0, -1, "diffusion");
             equ::source(potentialEquation, -initialImbalance);
-            potentialEquation.referenceIfUnanchored(0.0);
+            potentialEquation.anchorIfNeeded(0.0);
             const auto initialSolve = equ::solve(potentialEquation);
             if (!diagnostics::all(initialSolve.converged())) return SolverResult::numericalFailure();
         }

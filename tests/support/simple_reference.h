@@ -204,7 +204,7 @@ SimpleIterationResult solveIncompressible(
     VectorField rAUgradPf(mesh,FieldLocation::Face,"rAUGradPFace");
     ScalarField rAUf(mesh,FieldLocation::Face,"rAUFace");
     const auto V = geometry::cellVolumes(mesh);
-    const bool fixedPressure=setHomogeneousCorrectionBoundaries(pPrime,p);
+    const bool fixedPressure=setCorrectionBoundaries(pPrime,p);
     auto momentumControl = control.momentum_equation;
     auto pressureControl = control.pressure_equation;
     momentumControl.name = "momentum";

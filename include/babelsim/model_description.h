@@ -62,7 +62,7 @@ struct ParameterDescription {
 enum class DescribedFieldType { Scalar, Vector, Tensor };
 enum class DescribedFieldLocation { Cell, Face };
 enum class FieldRole { Input, Output, Work };
-enum class FieldInitialization { File, Provided, Constant, Computed, HomogeneousCorrection };
+enum class FieldInitialization { File, Provided, Constant, Computed, CorrectionField };
 struct FieldDescription {
     std::string name;
     DescribedFieldType type = DescribedFieldType::Scalar;
@@ -73,7 +73,7 @@ struct FieldDescription {
     // Values use the existing .field literal syntax without parentheses.
     std::string template_value = "0";
     FieldInitialization initialization = FieldInitialization::File;
-    // HomogeneousCorrection names the physical field whose boundaries it uses.
+    // CorrectionField names the physical field whose boundaries it uses.
     std::string source_field{};
     // An empty list inherits module defaults. A nonempty list narrows the
     // allowed patch conditions for this particular field.

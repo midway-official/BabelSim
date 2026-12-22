@@ -113,14 +113,14 @@ TensorField& Case::Fields::faceTensorField(const std::string& name) {
     return owner_.m_implementation->existing<Tensor3>(name, FieldLocation::Face);
 }
 
-ScalarField& Case::Create::homogeneousCorrection(const ScalarField& original,
-                                                 const std::string& name) {
+ScalarField& Case::Create::correctionField(const ScalarField& original,
+                                           const std::string& name) {
     if (&original.mesh() != &owner_.mesh() || original.location() != FieldLocation::Cell)
         throw std::invalid_argument(
-            "homogeneous correction requires a cell field on this Case mesh");
+            "correction field requires a cell field on this Case mesh");
     original.validateStorage();
     auto& correction = scalarField(name);
-    setHomogeneousCorrectionBoundaries(correction, original);
+    setCorrectionBoundaries(correction, original);
     owner_.m_implementation->find(name)->correction_source = original.name();
     return correction;
 }

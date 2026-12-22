@@ -184,7 +184,7 @@ const ConfigurationDescription<SimpleConfig>& simple() {
     static const ConfigurationDescription<SimpleConfig> description = [] {
         auto result = flow<SimpleConfig>("simple", "Steady incompressible SIMPLE coupling.", {TimeMethod::Steady});
         result.fields.push_back(scalar("pPrime", "Pa", "Homogeneous pressure correction.", FieldRole::Work));
-        result.fields.back().initialization = FieldInitialization::HomogeneousCorrection;
+        result.fields.back().initialization = FieldInitialization::CorrectionField;
         result.fields.back().source_field = "p";
         result.equations[1].unknown = "pPrime";
         addConvergence(result, 0.7);
@@ -196,7 +196,7 @@ const ConfigurationDescription<SimpleConfig>& transientSimple() {
     static const ConfigurationDescription<SimpleConfig> description = [] {
         auto result = flow<SimpleConfig>("transientSimple", "Transient incompressible SIMPLE coupling.", {TimeMethod::Euler, TimeMethod::BDF2});
         result.fields.push_back(scalar("pPrime", "Pa", "Homogeneous pressure correction.", FieldRole::Work));
-        result.fields.back().initialization = FieldInitialization::HomogeneousCorrection;
+        result.fields.back().initialization = FieldInitialization::CorrectionField;
         result.fields.back().source_field = "p";
         result.equations[1].unknown = "pPrime";
         addConvergence(result, 0.7);
@@ -208,7 +208,7 @@ const ConfigurationDescription<PisoConfig>& piso() {
     static const ConfigurationDescription<PisoConfig> description = [] {
         auto result = flow<PisoConfig>("piso", "Transient incompressible PISO pressure-velocity coupling.", {TimeMethod::Euler, TimeMethod::BDF2});
         result.fields.push_back(scalar("pPrime", "Pa", "Initial projection potential.", FieldRole::Work));
-        result.fields.back().initialization = FieldInitialization::HomogeneousCorrection;
+        result.fields.back().initialization = FieldInitialization::CorrectionField;
         result.fields.back().source_field = "p";
         result.bind(integer("coupling.maxIterations", 1, 1, std::numeric_limits<int>::max(), "Momentum passes per physical step."), &PisoConfig::coupling, &PisoCoupling::maxIterations);
         result.bind(integer("coupling.nCorrectors", 2, 1, 100, "Minimum pressure-velocity corrections per pass."), &PisoConfig::coupling, &PisoCoupling::correctors);

@@ -16,7 +16,7 @@ SolverResult runSimple(Case& problem) {
     auto& U = problem.load.vectorField("U");
     auto& p = problem.load.scalarField("p");
     auto& phi = problem.create.faceScalarField("phi");
-    auto& pPrime = problem.create.homogeneousCorrection(p, "pPrime");
+    auto& pPrime = problem.create.correctionField(p, "pPrime");
     auto momentumEquation = equ::createEquation(problem, spec.equation("momentum"), U);
     auto pressureCorrectionEquation = equ::createEquation(problem, spec.equation("pressureCorrection"), pPrime);
     const auto pressureOptions = pressureCorrectionEquation.options("diffusion");
@@ -75,7 +75,7 @@ SolverResult runSimple(Case& problem) {
             pressureCorrectionEquation.reset();
             equ::laplacian(pressureCorrectionEquation, rAU, -1, "diffusion");
             equ::source(pressureCorrectionEquation, -divPhiH);
-            pressureCorrectionEquation.referenceIfUnanchored(0.0);
+            pressureCorrectionEquation.anchorIfNeeded(0.0);
             const auto pressureSolve = equ::solve(pressureCorrectionEquation);
             if (!diagnostics::all(pressureSolve.healthy())) return SolverResult::numericalFailure();
             pressureConverged = pressureConverged && pressureSolve.converged();

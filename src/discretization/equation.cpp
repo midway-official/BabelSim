@@ -73,14 +73,14 @@ void Equation<T>::reference(Index cellIndex, double value) {
         throw std::invalid_argument("reference requires a scalar equation");
 }
 template <class T>
-void Equation<T>::referenceIfUnanchored(double value) {
+void Equation<T>::anchorIfNeeded(double value) {
     if constexpr (std::is_same_v<T, double>) {
         requireFinite(value);
         auto& coefficients = equationState(*this).coefficients;
         if (hasConstantNullMode(coefficients))
             applyReference(coefficients, 0, value);
     } else
-        throw std::invalid_argument("reference requires a scalar equation");
+        throw std::invalid_argument("anchoring requires a scalar equation");
 }
 
 template <class T>

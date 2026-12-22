@@ -37,7 +37,7 @@ while (!time.finished()) {
 auto& U = problem.load.cellVector("U");
 auto& p = problem.load.cellScalar("p");
 auto& phi = problem.create.faceScalar("phi");
-auto& pPrime = problem.create.homogeneousCorrection(p, "pPrime");
+auto& pPrime = problem.create.correctionField(p, "pPrime");
 
 const auto previous = p.snapshot();
 auto& sameP = problem.fields.cellScalar("p");
@@ -50,7 +50,7 @@ auto& sameP = problem.fields.cellScalar("p");
 | `load.cellScalar/cellVector/cellTensor(name)` | 加载输入场与边界 |
 | `create.cellScalar/cellVector/cellTensor(name)` | 创建单元场，数值默认初始化为零 |
 | `create.faceScalar/faceVector/faceTensor(name)` | 创建面场 |
-| `create.homogeneousCorrection(field, name)` | 创建保留齐次修正边界映射的零场 |
+| `create.correctionField(field, name)` | 创建零初值修正场，并从原场生成修正边界 |
 | `fields.cellScalar/faceScalar` 等 | 查找此前加载或创建的场 |
 
 名称在同一 Case 内唯一。重复创建会报错，已声明字段用 `problem.fields` 查询。数学表达式返回独立临时场，不会自动加入 Case 的输出字段。

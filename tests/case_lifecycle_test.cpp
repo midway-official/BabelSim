@@ -63,7 +63,7 @@ int main() {
         // A correction is a normal named field: creation, equation binding,
         // lookup and output all refer to the same object and preserve the input.
         const ScalarField inputBefore = first;
-        auto& correction = problem.create.homogeneousCorrection(first, "TPrime");
+        auto& correction = problem.create.correctionField(first, "TPrime");
         for (int i = 0; i < 64; ++i)
             problem.create.scalarField("coefficient" + std::to_string(i), 1.0);
         require(&correction == &problem.fields.scalarField("TPrime"),
@@ -86,11 +86,11 @@ int main() {
         require(near(first.boundary(0).value, inputBefore.boundary(0).value),
                 "correction changed input boundary values");
         bool duplicate_rejected = false;
-        try { problem.create.homogeneousCorrection(first, "TPrime"); }
+        try { problem.create.correctionField(first, "TPrime"); }
         catch (const std::logic_error&) { duplicate_rejected = true; }
         require(duplicate_rejected, "correction creation silently reset an existing field");
         bool face_rejected = false;
-        try { problem.create.homogeneousCorrection(faceScalar, "invalidCorrection"); }
+        try { problem.create.correctionField(faceScalar, "invalidCorrection"); }
         catch (const std::invalid_argument&) { face_rejected = true; }
         require(face_rejected, "correction accepted a face field");
         // Failed creation must not reserve a name or leave a partially declared field.
@@ -99,7 +99,7 @@ int main() {
         const auto otherMesh = makeHexBox({1, 1, 1}, {0, 0, 0}, {1, 1, 1});
         ScalarField foreign(otherMesh, FieldLocation::Cell);
         bool mesh_rejected = false;
-        try { problem.create.homogeneousCorrection(foreign, "foreignCorrection"); }
+        try { problem.create.correctionField(foreign, "foreignCorrection"); }
         catch (const std::invalid_argument&) { mesh_rejected = true; }
         require(mesh_rejected, "correction accepted a foreign mesh");
         problem.output.select(correction);

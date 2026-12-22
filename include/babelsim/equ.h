@@ -48,7 +48,8 @@ public:
     ScalarField diagonal() const; // integrated aP
     Field<T> rhs() const; // integrated b
     void reference(Index globalCell, double value); // scalar gauge at an explicit cell
-    void referenceIfUnanchored(double value); // scalar constant-null-mode gauge
+    // If a scalar matrix has a constant null mode, pin global cell 0 to value.
+    void anchorIfNeeded(double value);
 private:
     struct Storage;
     std::unique_ptr<Storage> storage_;

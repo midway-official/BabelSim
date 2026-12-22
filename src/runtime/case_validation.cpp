@@ -69,7 +69,7 @@ void Case::Implementation::validateModules() {
                     field->validateStorage();
                     const auto& boundaries=described.boundary_types.empty()?module.boundary_types:described.boundary_types;
                     if (cell && !field->calculatedBoundary() &&
-                        described.initialization != FieldInitialization::HomogeneousCorrection)
+                        described.initialization != FieldInitialization::CorrectionField)
                         for (Index patch = 0; patch < mesh.patchCount(); ++patch)
                             if (!boundaries.empty() &&
                                 !listed(boundaries,
@@ -84,10 +84,10 @@ void Case::Implementation::validateModules() {
                         throw std::invalid_argument(
                             "module " + module.name +
                             ": field initialization source differs: " + described.name);
-                    if (described.initialization == FieldInitialization::HomogeneousCorrection &&
+                    if (described.initialization == FieldInitialization::CorrectionField &&
                         record->correction_source != described.source_field)
                         throw std::invalid_argument("module " + module.name +
-                                                    ": use create.homogeneousCorrection for " +
+                                                    ": use create.correctionField for " +
                                                     described.name);
                     validateEquationBindings(module, described.name, field.get());
                 },
