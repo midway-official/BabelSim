@@ -11,6 +11,7 @@
 | 安装脚本检查失败 | 用 `--check` 查看缺项；核对编译器、MPI、Python、BLAS/LAPACK，而不只看命令是否存在 |
 | apt-get/sudo 无法安装 | 检查系统源和系统安装权限；可由管理员准备包后再执行 make |
 | C/C++/Fortran MPI 版本不一致 | 修正 PATH 和 MPI 包装器，使用同一 MPI 安装重新检查 |
+| `GLIBCXX_* not found` 或 Python/C++ 加载 Xilinx `libstdc++.so.6` | 使用 `./tools/babelsim-env <命令>`；Makefile 和安装脚本会自动过滤 Xilinx/Vitis/Vivado/PetaLinux 主机库。确认 `ldd build/babelsim-solve` 使用系统 `libstdc++.so.6` |
 | Hypre SHA-256 不符 | 核对交付包与 dependencies/sources.json；恢复正确本地源码包 |
 | 缺少 PETSc.pc | 默认省略 PETSC_DIR 使用本地构建；外部安装检查 lib/pkgconfig 路径 |
 | Eigen 头文件缺失 | 检查 dependencies/eigen；增加新模块时补齐源码，不能依赖未交付的系统头 |

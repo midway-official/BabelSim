@@ -4,6 +4,15 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 PROJECT_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd -P)
+
+# Keep the installation probe and the build in the same host-tool environment
+# as the Makefile.  This prevents a parent Vivado/Vitis shell from loading its
+# legacy libstdc++ into Python, MPI, or the compiler probes.  The wrapper marks
+# the child environment so this re-exec happens only once.
+if [[ ${BABELSIM_ENV_ACTIVE:-0} != 1 && -x "$PROJECT_DIR/tools/babelsim-env" ]]; then
+    exec "$PROJECT_DIR/tools/babelsim-env" "$BASH" "$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")" "$@"
+fi
+
 JOBS=4
 CHECK_ONLY=0
 DEPS_ONLY=0

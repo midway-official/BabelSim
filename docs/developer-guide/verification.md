@@ -21,6 +21,7 @@
 | 命令 | 内容 |
 | --- | --- |
 | `make test-architecture` | 项目头依赖闭包、各层依赖方向、公开头与外部库隔离、反例检查 |
+| `make test-environment` | Xilinx/Vitis 主机库隔离、保留用户库路径和空主机 PATH 恢复 |
 | `make petsc-check` | 实际 PETSc/Hypre 后端的 1/2/4 rank 检查 |
 | `make test` | 架构与串行单元/契约测试 |
 | `make test-workflow` | 新求解器工作流、Case 编程、时间序列、后处理 |

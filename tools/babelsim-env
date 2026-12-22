@@ -1,0 +1,90 @@
+#!/bin/bash
+# Run BabelSim host tools without Xilinx's legacy host libraries.
+#
+# Vitis/Vivado 2019.2 adds an old libstdc++.so.6 to LD_LIBRARY_PATH.  That
+# library is suitable for the Xilinx tools, but it can shadow the system C++
+# runtime needed by BabelSim, Python extensions, MPI tools, and PETSc.  This
+# wrapper keeps the Xilinx environment intact for Xilinx commands while
+# providing an isolated host-tool environment for BabelSim.
+set -euo pipefail
+
+is_xilinx_path() {
+    case ${1,,} in
+        *xilinx*|*vitis*|*vivado*|*petalinux*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+clean_path_list() {
+    local value=${1-}
+    local entry
+    local -a kept=()
+    local IFS=:
+    read -r -a entries <<< "$value"
+    for entry in "${entries[@]}"; do
+        # Empty entries mean the current directory.  Drop them so an inherited
+        # environment cannot unexpectedly load a local library.
+        [[ -n "$entry" ]] || continue
+        is_xilinx_path "$entry" && continue
+        kept+=("$entry")
+    done
+    local joined=""
+    if ((${#kept[@]})); then
+        local item
+        for item in "${kept[@]}"; do
+            if [[ -n "$joined" ]]; then
+                joined+=:
+            fi
+            joined+="$item"
+        done
+    fi
+    printf '%s' "$joined"
+}
+
+clean_path_variable() {
+    local name=$1
+    local value=${!name-}
+    [[ -n "$value" ]] || return 0
+    value=$(clean_path_list "$value")
+    if [[ -n "$value" ]]; then
+        printf -v "$name" '%s' "$value"
+        export "$name"
+    else
+        unset "$name"
+    fi
+}
+
+# These variables can select host binaries, libraries, headers, Python
+# modules, or pkg-config metadata from an Xilinx installation.
+for variable in \
+    PATH LD_LIBRARY_PATH LD_PRELOAD LIBRARY_PATH \
+    CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH PKG_CONFIG_PATH CMAKE_PREFIX_PATH \
+    PYTHONPATH MANPATH; do
+    clean_path_variable "$variable"
+done
+
+# A shell activated only for Xilinx tools may have no host directories left
+# after filtering.  Keep the wrapper useful in that case without changing a
+# caller's non-Xilinx PATH entries.
+if [[ -z ${PATH-} ]]; then
+    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+fi
+
+if [[ -n ${PYTHONHOME-} ]] && is_xilinx_path "$PYTHONHOME"; then
+    unset PYTHONHOME
+fi
+
+export BABELSIM_ENV_ACTIVE=1
+
+# GNU Make invokes SHELL as "SHELL -c command".  Supporting that form lets the
+# Makefile isolate every recipe and every $(shell ...) probe automatically.
+# Accept -ec and other normal bash shell flag combinations as well.
+if [[ ${1-} == -* && ${1} == *c* ]]; then
+    exec /bin/bash "$@"
+fi
+
+if (($# == 0)); then
+    printf '用法：%s command [args ...]\n' "$0" >&2
+    exit 2
+fi
+exec "$@"

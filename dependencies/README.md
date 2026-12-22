@@ -57,3 +57,8 @@ make petsc-check
 上述构建环境后直接运行脚本。可选 METIS 可以使用系统安装，也可以使用现有图生长回退。
 `petsc-check` 使用 BabelSim 的 PETSc/Hypre 后端回归检查 1/2/4 rank，不依赖被移除的
 PETSc 示例目录。目录、清理、可移植编译和外部 PETSc 用法见 [构建说明](../docs/user-guide/installation.md)。
+
+如果登录 shell 已加载旧版 Xilinx/Vitis/Vivado/PetaLinux 运行库，安装脚本和 Makefile
+会自动通过 `tools/babelsim-env` 清理这些主机库路径，避免旧版 `libstdc++.so.6` 与系统
+GCC、Python 扩展或 MPI 冲突。需要手动运行 BabelSim 工具时使用
+`./tools/babelsim-env <命令>`。非 Xilinx 的用户库路径会保留。

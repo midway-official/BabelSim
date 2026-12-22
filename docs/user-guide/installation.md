@@ -6,6 +6,12 @@
 
 正式构建使用 GNU Make、支持 C++17 的 GCC、MPI C/C++/Fortran 开发环境、Python 3.9 或更新版本、pkg-config、tar/gzip、BLAS 和 LAPACK。Fortran 编译器用于依赖构建，BabelSim 应用代码使用 C++。MPI 编译器包装器必须来自同一实现与版本。
 
+如果当前 shell 加载了旧版 Xilinx/Vitis/Vivado/PetaLinux 主机库，BabelSim 会自动为
+构建、依赖探测、Python、MPI 和 PETSc 命令过滤这些路径。用户自己的非 Xilinx
+`LD_LIBRARY_PATH`、`PATH` 和 `PKG_CONFIG_PATH` 条目会保留。生成的 BabelSim 可执行文件
+还会优先使用编译器对应的系统 `libstdc++`，因此直接从 Xilinx 工具 shell 启动时也不会
+被旧版 `libstdc++.so.6` 覆盖。
+
 自动安装脚本支持 Ubuntu/Debian 的 apt-get 环境。当前实际验证环境是 Ubuntu 22.04、GCC 11.4、OpenMPI 4.1.2、Python 3.10、GNU Make 4.3 与 OpenBLAS。其他 Linux 环境需要先准备这些系统依赖，再执行源码构建。Windows 用户可以在具备上述工具的 WSL Linux 环境中使用；没有提供原生 Windows 二进制安装器。
 
 ## 推荐的一键入口
@@ -27,6 +33,16 @@
 | `./dependencies/install.sh --help` | 显示安装脚本帮助 |
 
 `--check`、`--deps-only`、`--clean` 互斥；作业数必须为正整数。脚本默认保留已有构建。缺少包的安装需要系统软件源可用；已准备好系统依赖后，PETSc、Eigen 和 Hypre 的构建使用交付目录内的源码。
+
+也可以显式使用同一个隔离入口运行 BabelSim 工具：
+
+```bash
+./tools/babelsim-env python3 tools/check_docs.py --help
+./tools/babelsim-env mpirun -np 2 build/babelsim-solve -case cases/heat -run baseline
+```
+
+Makefile 和 `dependencies/install.sh` 默认已经启用该隔离。只有在确认自定义工具链与
+系统 C++ 运行库兼容时，才使用 `BABELSIM_CLEAN_ENV=0` 关闭它。
 
 ## 使用 make
 

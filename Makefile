@@ -1,6 +1,15 @@
 # 默认只构建框架库和正式程序；测试仅由显式 test*/validate* 目标触发。
 .DEFAULT_GOAL := all
 
+# BabelSim must use the host C++ runtime even when the parent shell has loaded
+# an older Xilinx/Vitis libstdc++.  The wrapper also filters Xilinx paths from
+# compiler, Python, MPI, and PETSc recipes.  Set BABELSIM_CLEAN_ENV=0 only when
+# intentionally supplying a fully compatible custom toolchain environment.
+BABELSIM_CLEAN_ENV ?= 1
+ifeq ($(BABELSIM_CLEAN_ENV),1)
+SHELL := $(CURDIR)/tools/babelsim-env
+endif
+
 CXX := mpic++
 AR := gcc-ar
 BUILD ?= build
@@ -63,6 +72,18 @@ SELECTED_PETSC_SOURCES := $(filter $(PETSC_SOURCES),$(BACKEND_SOURCES))
 ifneq ($(SELECTED_PETSC_SOURCES),)
 LDLIBS += $(PETSC_LIBS)
 LDFLAGS += -Wl,-rpath,$(PETSC_DIR)/lib
+endif
+
+# DT_RPATH takes precedence over an inherited LD_LIBRARY_PATH.  This keeps a
+# BabelSim executable linked with the same system libstdc++ used by its C++
+# compiler, even when it is launched directly from a Xilinx-enabled shell.
+SYSTEM_CXX_RUNTIME := $(realpath $(shell $(CXX) -print-file-name=libstdc++.so.6 2>/dev/null))
+SYSTEM_CXX_LIBDIR := $(patsubst %/,%,$(dir $(SYSTEM_CXX_RUNTIME)))
+ifneq ($(strip $(SYSTEM_CXX_LIBDIR)),)
+ifneq ($(findstring /opt/xilinx/,$(SYSTEM_CXX_RUNTIME)),)
+$(error C++ compiler resolves libstdc++ to a Xilinx installation: $(SYSTEM_CXX_RUNTIME))
+endif
+LDFLAGS += -Wl,--disable-new-dtags,-rpath,$(SYSTEM_CXX_LIBDIR)
 endif
 
 FRAMEWORK_DIRS := src/core src/geometry src/discretization src/parallel src/runtime src/io
@@ -210,13 +231,16 @@ test-backend:
 	    COMPUTE_BACKEND_SOURCES=tests/support/recording_backend.cpp $(BUILD)/recording/babelsim-solve
 	python3 tests/recording_cli_test.py $(BUILD)/recording/babelsim-solve
 
+test-environment:
+	python3 tests/environment_test.py
+
 test-architecture:
 	python3 tests/architecture_test.py
 
 test-external: $(LIB)
 	python3 tests/external_solver_test.py --library $(LIB) --petsc-dir $(PETSC_DIR) --partition-libs='$(PARTITION_LIBS)'
 
-test: test-architecture $(TESTS)
+test: test-environment test-architecture $(TESTS)
 	@set -e; for test in $(TESTS); do $$test; done
 
 $(BUILD)/case_programming_test: tests/case_programming_test.cpp tests/examples/coupled_scalar.cpp $(HEADERS) $(LIB)
@@ -329,7 +353,7 @@ validate: test validate-cavity validate-poiseuille
 clean:
 	python3 dependencies/build_petsc.py $(PETSC_BUILD_ARGS) --clean
 
-.PHONY: all petsc petsc-check debug test test-full test-backend test-piso-coupling test-architecture test-external test-workflow test-rans test-scalar-time test-case-templates test-simple-parallel test-mpi test-mpi-heat test-mpi-poiseuille postprocess-mpi-poiseuille \
+.PHONY: all petsc petsc-check debug test test-full test-backend test-environment test-piso-coupling test-architecture test-external test-workflow test-rans test-scalar-time test-case-templates test-simple-parallel test-mpi test-mpi-heat test-mpi-poiseuille postprocess-mpi-poiseuille \
 	validate validate-cavity validate-poiseuille clean
 
 -include $(OBJECTS:.o=.d) $(SOLVER_OBJECTS:.o=.d)
