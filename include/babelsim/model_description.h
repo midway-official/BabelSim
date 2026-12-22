@@ -78,6 +78,13 @@ struct FieldDescription {
     // An empty list inherits module defaults. A nonempty list narrows the
     // allowed patch conditions for this particular field.
     std::vector<std::string> boundary_types{};
+
+    FieldDescription& correctionOf(std::string field) {
+        role = FieldRole::Work;
+        initialization = FieldInitialization::CorrectionField;
+        source_field = std::move(field);
+        return *this;
+    }
 };
 
 struct EquationDescription {
@@ -112,7 +119,56 @@ struct ModuleDescription {
     // The generic tutorial writer is opt-in: it creates a unit cube with the
     // input fields, complete numerical profiles, and the declared defaults.
     bool supports_case_template = false;
+    FieldDescription& addScalarField(std::string fieldName, std::string unit,
+        std::string fieldExplanation, FieldRole role = FieldRole::Input) {
+        return addField(std::move(fieldName), DescribedFieldType::Scalar,
+            DescribedFieldLocation::Cell, std::move(unit), std::move(fieldExplanation), role);
+    }
+    FieldDescription& addVectorField(std::string fieldName, std::string unit,
+        std::string fieldExplanation, FieldRole role = FieldRole::Input) {
+        return addField(std::move(fieldName), DescribedFieldType::Vector,
+            DescribedFieldLocation::Cell, std::move(unit), std::move(fieldExplanation), role);
+    }
+    FieldDescription& addTensorField(std::string fieldName, std::string unit,
+        std::string fieldExplanation, FieldRole role = FieldRole::Input) {
+        return addField(std::move(fieldName), DescribedFieldType::Tensor,
+            DescribedFieldLocation::Cell, std::move(unit), std::move(fieldExplanation), role);
+    }
+    FieldDescription& addFaceScalarField(std::string fieldName, std::string unit,
+        std::string fieldExplanation, FieldRole role = FieldRole::Input) {
+        return addField(std::move(fieldName), DescribedFieldType::Scalar,
+            DescribedFieldLocation::Face, std::move(unit), std::move(fieldExplanation), role);
+    }
+    FieldDescription& addFaceVectorField(std::string fieldName, std::string unit,
+        std::string fieldExplanation, FieldRole role = FieldRole::Input) {
+        return addField(std::move(fieldName), DescribedFieldType::Vector,
+            DescribedFieldLocation::Face, std::move(unit), std::move(fieldExplanation), role);
+    }
+    EquationDescription& addEquation(std::string equationName, std::string unknown,
+        std::vector<std::string> terms, std::string equationExplanation) {
+        equations.push_back({std::move(equationName), std::move(unknown),
+            std::move(terms), std::move(equationExplanation)});
+        return equations.back();
+    }
     const EquationDescription& equation(const std::string& name) const;
+private:
+    FieldDescription& addField(std::string fieldName, DescribedFieldType type,
+        DescribedFieldLocation location, std::string unit, std::string fieldExplanation,
+        FieldRole role) {
+        FieldDescription field;
+        field.name = std::move(fieldName);
+        field.type = type;
+        field.location = location;
+        field.role = role;
+        field.unit = std::move(unit);
+        field.explanation = std::move(fieldExplanation);
+        if (type == DescribedFieldType::Vector) field.template_value = "0 0 0";
+        if (type == DescribedFieldType::Tensor) field.template_value = "0 0 0 0 0 0 0 0 0";
+        field.initialization = role == FieldRole::Input
+            ? FieldInitialization::File : FieldInitialization::Computed;
+        fields.push_back(std::move(field));
+        return fields.back();
+    }
 };
 
 struct ModuleParameters {
@@ -153,6 +209,14 @@ public:
         Option& unit(std::string u) { get().unit=std::move(u); return *this; }
         Option& description(std::string s) { get().explanation=std::move(s); return *this; }
         Option& defaultValue(Value v) { get().required=false; get().default_value=std::move(v); return *this; }
+        Option& optional() { get().required=false; return *this; }
+        Option& defaultFrom(ParameterValue (*factory)(const ParameterValues&), std::string explanation) {
+            get().required=false;
+            get().default_value.reset();
+            get().default_factory=factory;
+            get().default_explanation=std::move(explanation);
+            return *this;
+        }
         Option& example(Value v) { get().template_value=std::move(v); return *this; }
         Option& min(double v) { get().minimum=v; get().exclusive_minimum=false; return *this; }
         Option& max(double v) { get().maximum=v; get().exclusive_maximum=false; return *this; }

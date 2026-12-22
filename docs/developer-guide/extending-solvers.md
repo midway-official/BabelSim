@@ -107,7 +107,25 @@ build/examples/registered-heat -case work/callHeat -run registered
 
 这验证一个程序同时分派 customHeat 与正式 heat。示例 Makefile 对按上述路径安装的模块作排除，避免再次加入同一注册；其他目录里的同名注册仍需由开发者消除。
 
-## 4. 二次开发：双场耦合
+## 4. 新增一个标量求解器
+
+仓库中的 `src/physics/scalar_decay/` 是一个从零添加的小型求解器，求解
+
+```text
+dC/dt - div(D*grad(C)) + decayRate*C = source
+```
+
+目录里只有三份 C++ 文件：`description.h` 定义配置结构，`description.cpp` 声明场、参数、方程、时间方法与模板值，`main.cpp` 读取配置和初始场、装配方程并推进时间，最后注册 `scalarDecay`。根 Makefile 会自动发现新目录，不需要修改集中式求解器清单或描述注册表。
+
+```bash
+build/babelsim-solve -describe scalarDecay
+build/babelsim-solve -template scalarDecay -output work/scalarDecay
+build/babelsim-solve -case work/scalarDecay -run trial
+```
+
+这个例子共 79 行 C++（含空行），展示一条完整的二次开发路径。需要掌握的接口集中在 `ConfigurationDescription`、`problem.read/load/equation/timeStepper`、方程项和 `SolverRegistration`。模板自动生成网格、初始场和数值配置，开发者只需维护求解算法与模块声明。`make test-descriptions` 会验证描述发现、模板生成、预检查、运行与离散解析值。
+
+## 5. 二次开发：双场耦合
 
 [coupled_scalar.cpp](../examples/coupled_scalar.cpp)求解：
 
@@ -130,7 +148,7 @@ build/babelsim-post -case work/coupled -run serial -time all -format vtk
 
 `couplingIterations` 和 `couplingTolerance` 是该示例自己的顶层 solution 参数。两个方程都需要完整空间选项与线性配置。这样新增模型不需要让通用后端认识新的物理方程。
 
-## 5. 向新的 PDE 扩展
+## 6. 向新的 PDE 扩展
 
 先写清未知量、容量、源项、通量方向和边界条件，再将各项映射到 ddt/div/laplacian/reaction/source。变系数可用 ScalarField，显式右端可用整场 math 运算。非线性系数改变后重新装配；重复求解已冻结的 Equation 不会自动更新它。
 

@@ -96,11 +96,36 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     run("mpic++", "solver.o", "libbabelsim.a", *PETSC_LINK,
         "-o", "external-solver", cwd=work)
 
+    # 一个带强类型描述的新模块从独立目录仅用公开 SDK 头文件编译并运行。
+    shutil.copytree(ROOT / "src/physics/scalar_decay", work / "scalar_decay")
+    decay_objects = []
+    for source in sorted((work / "scalar_decay").glob("*.cpp")):
+        output = source.with_suffix(".o")
+        run("g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-Iinclude",
+            "-c", source, "-o", output, cwd=work)
+        decay_objects.append(output)
+    (work / "decay_entry.cpp").write_text(
+        '#include "babelsim/application.h"\n'
+        'int main(int argc,char** argv){ return babelsim::runApplication(argc,argv); }\n')
+    run("g++", "-std=c++17", "-Iinclude", "-c", "decay_entry.cpp", "-o", "decay_entry.o", cwd=work)
+    run("mpic++", "decay_entry.o", *decay_objects, "libbabelsim.a", *PETSC_LINK,
+        "-o", "external-scalar-decay", cwd=work)
+    decay_case = work / "scalar_decay_case"
+    run(work / "external-scalar-decay", "-template", "scalarDecay", "-output", decay_case, cwd=work)
+    run(work / "external-scalar-decay", "-case", decay_case, "-run", "sdk", cwd=work)
+    with (decay_case / "results/sdk/0.05/rank-0000/C.csv").open() as stream:
+        decay_values = [float(row["value0"]) for row in csv.DictReader(stream)]
+    expected_decay = 1.0
+    for _ in range(5):
+        expected_decay = (expected_decay + 0.01 * 0.1) / (1.0 + 0.01 * 2.0)
+    assert len(decay_values) == 1 and abs(decay_values[0] - expected_decay) < 1e-11
+
     # 把整个私有 SIMPLE 模块作为维护对象在仓库外重建。
     # 不提供框架 internal/、MPI/Eigen 头；算法自己的私有头可正常使用。
     shutil.copytree(ROOT / "src/physics/simple", work / "simple")
     (work / "RANS").mkdir()
     shutil.copy(ROOT / "src/physics/RANS/api.h", work / "RANS/api.h")
+    shutil.copy(ROOT / "src/physics/RANS/config.h", work / "RANS/config.h")
     simple_objects = []
     for source in sorted((work / "simple").glob("*.cpp")):
         output = source.with_suffix(".o")
@@ -287,4 +312,4 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
             assert failure.returncode == 2, (name, failure.returncode, failure.stderr)
         assert not (case / "results" / name).exists(), "failed application wrote successful output"
 
-print("external_solver_test: out-of-tree equation/coupled/vector solvers, 1/2/4 ranks, 13 negative API checks, 7 application failures, MPI-free reader passed")
+print("external_solver_test: typed scalarDecay rebuilt from public SDK, plus equation/coupled/vector solvers, 1/2/4 ranks, 13 negative API checks, 7 application failures, MPI-free reader passed")

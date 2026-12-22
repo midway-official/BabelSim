@@ -26,7 +26,8 @@ def main() -> None:
     args = parser.parse_args()
     solver = str(args.solver.resolve())
     listed = run([solver, "-list"]).stdout
-    for name in ("heat", "transport", "simple", "transientSimple", "piso", "SA", "kOmega", "kEpsilon"):
+    for name in ("heat", "transport", "simple", "transientSimple", "piso", "scalarDecay",
+                 "SA", "kOmega", "kEpsilon"):
         assert f"{name} (" in listed, (name, listed)
         schema = json.loads(run([solver, "-describe", name, "-format", "json"]).stdout)
         assert schema["title"] == name
@@ -73,6 +74,20 @@ def main() -> None:
             assert not (case / "results").exists()
             run([solver, "-case", str(case)])
             assert (case / "results/baseline/rank-0000/U.csv").is_file()
+        decay = work / "scalarDecay"
+        run([solver, "-template", "scalarDecay", "-output", str(decay)])
+        methods = (decay / "numerics/methods.bs").read_text()
+        assert "diffusion orthogonal" in methods
+        assert "convection" not in methods
+        run([solver, "-case", str(decay), "-check"])
+        assert not (decay / "results").exists()
+        run([solver, "-case", str(decay), "-run", "generated"])
+        with (decay / "results/generated/0.05/rank-0000/C.csv").open() as stream:
+            values = [float(row["value0"]) for row in csv.DictReader(stream)]
+        expected = 1.0
+        for _ in range(5):
+            expected = (expected + 0.01 * 0.1) / (1.0 + 0.01 * 2.0)
+        assert len(values) == 1 and abs(values[0] - expected) < 1e-11, (values, expected)
         run([solver, "-template", "kOmega", "-output", str(work / "unsupported")], ok=False)
         assert not (work / "unsupported").exists()
         if args.external:
@@ -82,7 +97,8 @@ def main() -> None:
             case = work / "external"
             run([external, "-template", "customHeat", "-output", str(case)])
             run([external, "-case", str(case), "-run", "generated"])
-    print("module_description_workflow_test: discovery, schema/docs, no-overwrite templates, Euler/BDF2 tutorials passed")
+    print("module_description_workflow_test: discovery, schema/docs, no-overwrite templates, "
+          "Euler/BDF2 tutorials, and scalarDecay parse/run passed")
 
 
 if __name__ == "__main__":

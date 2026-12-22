@@ -1,7 +1,7 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "description.h"
 #include "babelsim/geometry.h"
 #include "babelsim/solver.h"
 #include "../RANS/api.h"
@@ -10,7 +10,7 @@
 namespace babelsim {
 SolverResult runSimple(Case& problem) {
     const monitor::Reporter reporter("SIMPLE");
-    const auto& spec = builtin::simple();
+    const auto& spec = physics::simple::description();
     const auto config = problem.read.config(spec);
 
     auto& U = problem.load.vectorField("U");
@@ -121,5 +121,5 @@ SolverResult runSimple(Case& problem) {
     problem.output.writeNow();
     return SolverResult::completed();
 }
-const SolverRegistration simple("simple", runSimple, &builtin::simple());
+const SolverRegistration simple("simple", runSimple, &physics::simple::description());
 }

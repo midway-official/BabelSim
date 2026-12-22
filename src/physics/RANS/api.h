@@ -3,7 +3,7 @@
 #include "babelsim/case.h"
 #include "babelsim/solver.h"
 #include "babelsim/history.h"
-#include "babelsim/builtin_descriptions.h"
+#include "config.h"
 
 #include <algorithm>
 #include <cmath>
@@ -77,7 +77,7 @@ protected:
 };
 
 Model* createModel(Case&, VectorField&, const ScalarField&, ScalarField&,
-    const builtin::FluidConfig&, const OperatorOptions&);
+    const FluidConfig&, const OperatorOptions&);
 void destroy(Model*) noexcept;
 using Handle = std::unique_ptr<Model, void(*)(Model*)>;
 
@@ -85,7 +85,7 @@ using Handle = std::unique_ptr<Model, void(*)(Model*)>;
 class Turbulence {
 public:
     Turbulence(Case& problem, VectorField& velocity, const ScalarField& phi,
-        const builtin::FluidConfig& fluid, const OperatorOptions& momentumOptions);
+        const FluidConfig& fluid, const OperatorOptions& momentumOptions);
     explicit operator bool() const { return bool(model_); }
     const ScalarField& effectiveViscosity() const { return *viscosity_; }
     // Explicit remainder of the eddy-viscosity deviatoric stress after the
@@ -113,7 +113,7 @@ private:
 };
 
 inline Turbulence create(Case& problem, VectorField& velocity, const ScalarField& phi,
-    const builtin::FluidConfig& fluid, const OperatorOptions& momentumOptions) {
+    const FluidConfig& fluid, const OperatorOptions& momentumOptions) {
     return Turbulence(problem, velocity, phi, fluid, momentumOptions);
 }
 

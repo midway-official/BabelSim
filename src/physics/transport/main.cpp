@@ -1,7 +1,7 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "description.h"
 #include "babelsim/time_discretization.h"
 #include "babelsim/solver.h"
 #include "babelsim/monitor.h"
@@ -9,7 +9,7 @@
 namespace babelsim {
 SolverResult runTransport(Case& problem) {
     const monitor::Reporter reporter("transport");
-    const auto& spec = builtin::transport();
+    const auto& spec = physics::transport::description();
     const auto config = problem.read.config(spec);
     const auto method = problem.read.methods().time;
 
@@ -43,5 +43,5 @@ SolverResult runTransport(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration transport("transport", runTransport, &builtin::transport());
+const SolverRegistration transport("transport", runTransport, &physics::transport::description());
 }

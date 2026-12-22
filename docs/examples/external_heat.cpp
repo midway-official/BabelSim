@@ -1,20 +1,38 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "babelsim/model_description.h"
 #include "babelsim/time_discretization.h"
 #include "babelsim/time_step.h"
 #include "babelsim/monitor.h"
 
 namespace {
-const babelsim::ConfigurationDescription<babelsim::builtin::HeatConfig>& description() {
-    static const auto module = [] {
-        auto result = babelsim::builtin::heat();
+struct HeatConfig {
+    double density, heatCapacity, conductivity, source;
+};
+
+const babelsim::ConfigurationDescription<HeatConfig>& description() {
+    static const babelsim::ConfigurationDescription<HeatConfig> spec = [] {
+        using namespace babelsim;
+        ConfigurationDescription<HeatConfig> result;
         result.name = "customHeat";
         result.explanation = "External heat solver using public time/history tools.";
+        result.addScalarField("T", "K", "Temperature.");
+        result.physics("density", &HeatConfig::density)
+            .unit("kg/m^3").positive().example(1).description("Constant material density.");
+        result.physics("heatCapacity", &HeatConfig::heatCapacity)
+            .unit("J/(kg*K)").positive().example(1).description("Specific heat capacity.");
+        result.physics("conductivity", &HeatConfig::conductivity)
+            .unit("W/(m*K)").min(0).example(0.1).description("Thermal conductivity.");
+        result.physics("source", &HeatConfig::source)
+            .unit("W/m^3").defaultValue(0).example(1).description("Volumetric heat source.");
+        result.addEquation("temperature", "T", {"diffusion"}, "Heat conduction equation.");
+        result.time_methods = {TimeMethod::Euler, TimeMethod::BDF2};
+        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
+        result.supports_case_template = true;
         return result;
     }();
-    return module;
+    return spec;
 }
 babelsim::SolverResult runCustomHeat(babelsim::Case& problem) {
     using namespace babelsim;

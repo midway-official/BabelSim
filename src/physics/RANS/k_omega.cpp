@@ -1,6 +1,6 @@
 #include "api.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "description.h"
 #include "babelsim/monitor.h"
 
 #include <algorithm>
@@ -30,11 +30,11 @@ public:
              ScalarField& effectiveViscosity, double density, double viscosity,
              const OperatorOptions& hostMomentumOptions)
         : KOmega(problem, velocity, flux, effectiveViscosity, density, viscosity, hostMomentumOptions,
-            problem.read.config(builtin::kOmega())) {}
+            problem.read.config(kOmegaDescription())) {}
 
     KOmega(Case& problem, VectorField& velocity, const ScalarField& flux,
              ScalarField& effectiveViscosity, double density, double viscosity,
-             const OperatorOptions& hostMomentumOptions, const builtin::KOmegaConfig& parameters)
+             const OperatorOptions& hostMomentumOptions, const KOmegaConfig& parameters)
         : U(velocity), phi(flux), muEff(effectiveViscosity), rho(density), mu(viscosity),
           k(problem.load.scalarField("k")), omega(problem.load.scalarField("omega")),
           mut(problem.create.scalarField("mut", 0.0)),
@@ -49,8 +49,8 @@ public:
           sigmaK(parameters.sigmaK),
           sigmaOmega(parameters.sigmaOmega),
           momentumOptions(hostMomentumOptions),
-          kEquation(equ::createEquation(problem, builtin::kOmega().equation("kTransport"), k)),
-          omegaEquation(equ::createEquation(problem, builtin::kOmega().equation("omegaTransport"), omega)),
+          kEquation(equ::createEquation(problem, kOmegaDescription().equation("kTransport"), k)),
+          omegaEquation(equ::createEquation(problem, kOmegaDescription().equation("omegaTransport"), omega)),
           kHistory(time::history(k)), omegaHistory(time::history(omega))
     {
         mut.useCalculatedBoundary();

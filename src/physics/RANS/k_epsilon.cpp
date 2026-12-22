@@ -1,6 +1,6 @@
 #include "api.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "description.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,11 +29,11 @@ public:
              ScalarField& effectiveViscosity, double density, double viscosity,
              const OperatorOptions& hostMomentumOptions)
         : KEpsilon(problem, velocity, flux, effectiveViscosity, density, viscosity, hostMomentumOptions,
-            problem.read.config(builtin::kEpsilon())) {}
+            problem.read.config(kEpsilonDescription())) {}
 
     KEpsilon(Case& problem, VectorField& velocity, const ScalarField& flux,
              ScalarField& effectiveViscosity, double density, double viscosity,
-             const OperatorOptions& hostMomentumOptions, const builtin::KEpsilonConfig& parameters)
+             const OperatorOptions& hostMomentumOptions, const KEpsilonConfig& parameters)
         : U(velocity), phi(flux), muEff(effectiveViscosity), rho(density), mu(viscosity),
           k(problem.load.scalarField("k")), epsilon(problem.load.scalarField("epsilon")),
           mut(problem.create.scalarField("mut", 0.0)),
@@ -47,8 +47,8 @@ public:
           sigmaK(parameters.sigmaK),
           sigmaEpsilon(parameters.sigmaEpsilon),
           momentumOptions(hostMomentumOptions),
-          kControl(readEquationControl(problem, builtin::kEpsilon().equation("kTransport"), k)),
-          epsilonControl(readEquationControl(problem, builtin::kEpsilon().equation("epsilonTransport"), epsilon)),
+          kControl(readEquationControl(problem, kEpsilonDescription().equation("kTransport"), k)),
+          epsilonControl(readEquationControl(problem, kEpsilonDescription().equation("epsilonTransport"), epsilon)),
           kHistory(time::history(k)), epsilonHistory(time::history(epsilon))
     {
         mut.useCalculatedBoundary();

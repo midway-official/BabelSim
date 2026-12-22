@@ -1,7 +1,7 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "description.h"
 #include "babelsim/geometry.h"
 #include "babelsim/solver.h"
 #include "../RANS/api.h"
@@ -10,7 +10,7 @@
 namespace babelsim {
 SolverResult runTransientSimple(Case& problem) {
     const monitor::Reporter reporter("Transient SIMPLE");
-    const auto& spec = builtin::transientSimple();
+    const auto& spec = physics::transient_simple::description();
     const auto config = problem.read.config(spec);
 
     auto& U = problem.load.vectorField("U");
@@ -133,5 +133,5 @@ SolverResult runTransientSimple(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration transient_simple("transientSimple", runTransientSimple, &builtin::transientSimple());
+const SolverRegistration transient_simple("transientSimple", runTransientSimple, &physics::transient_simple::description());
 }

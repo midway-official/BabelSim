@@ -1,7 +1,7 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "description.h"
 #include "babelsim/time_discretization.h"
 #include "babelsim/geometry.h"
 #include "babelsim/solver.h"
@@ -86,7 +86,7 @@ ConsistentResponse consistentResponse(const equ::Equation<Vec3>& momentum,
 // 松弛后矩阵的对角响应，不再通过 SIMPLE 风格的额外缩放取消该响应。
 SolverResult runPiso(Case& problem) {
     const monitor::Reporter reporter("PISO");
-    const auto& spec = builtin::piso();
+    const auto& spec = physics::piso::description();
     const auto config = problem.read.config(spec);
     const auto& methods = problem.read.methods();
 
@@ -334,5 +334,5 @@ SolverResult runPiso(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration piso("piso", runPiso, &builtin::piso());
+const SolverRegistration piso("piso", runPiso, &physics::piso::description());
 }

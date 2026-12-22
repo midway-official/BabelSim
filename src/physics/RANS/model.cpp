@@ -9,7 +9,7 @@ Model* createModel(
     VectorField& velocity,
     const ScalarField& face_flux,
     ScalarField& effective_viscosity,
-    const builtin::FluidConfig& fluid,
+    const FluidConfig& fluid,
     const OperatorOptions& momentumOptions)
 {
     const auto& model = fluid.turbulenceModel;
@@ -34,7 +34,7 @@ Model* createModel(
 }
 
 Turbulence::Turbulence(Case& problem, VectorField& velocity, const ScalarField& phi,
-    const builtin::FluidConfig& fluid, const OperatorOptions& momentumOptions)
+    const FluidConfig& fluid, const OperatorOptions& momentumOptions)
     : viscosity_(nullptr), momentumOptions_(momentumOptions), model_(nullptr, destroy)
 {
     if (&velocity.mesh() != &problem.mesh() || &phi.mesh() != &problem.mesh() ||

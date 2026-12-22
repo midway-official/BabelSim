@@ -2,7 +2,7 @@
 
 [开发指南](README.md) · [新增求解器](extending-solvers.md) · [时间推进](time-integration.md)
 
-模块描述集中声明字段、参数、方程、离散项、时间格式、边界能力和组合限制。`ConfigurationDescription<Config>` 在同一份描述上绑定普通 C++ 配置成员，成员类型决定参数类型；解析、范围校验、Markdown、JSON Schema 和算例模板共同使用这些声明。物理公式仍由 C++ 显式编写，已有 equ/math 的积分和符号语义不变。
+模块描述声明字段、参数、方程、时间格式和边界能力。每个求解器或模型把描述放在自己的目录中，配置结构、声明和求解代码可以就近阅读。`ConfigurationDescription<Config>` 将参数直接绑定到普通 C++ 配置成员，成员类型决定参数类型；解析、范围校验、Markdown、JSON Schema 和算例模板共用这些声明。物理公式仍由 C++ 显式编写。
 
 ## 查看描述与生成算例
 
@@ -33,34 +33,14 @@ struct ScalarConfig {
 ConfigurationDescription<ScalarConfig> spec;
 spec.name = "myScalar";
 spec.explanation = "Unit-capacity scalar diffusion.";
-spec.fields = {{"C", DescribedFieldType::Scalar, DescribedFieldLocation::Cell,
-    FieldRole::Input, "1", "Concentration.", "0"}};
-
-ParameterDescription diffusion;
-diffusion.name = "diffusivity";
-diffusion.unit = "m^2/s";
-diffusion.explanation = "Nonnegative scalar diffusion coefficient.";
-diffusion.required = false;
-diffusion.default_value = 0.01;
-diffusion.minimum = 0.0;
-spec.bind(diffusion, &ScalarConfig::material, &ScalarConfig::Material::diffusivity);
-
-ParameterDescription corrections;
-corrections.name = "corrections";
-corrections.dictionary = ParameterDictionary::Solution;
-corrections.required = false;
-corrections.default_value = 1;
-corrections.minimum = 1;
-corrections.explanation = "Number of explicit correction passes.";
-spec.bind(corrections, &ScalarConfig::corrections);
-
-auto limit = corrections;
-limit.name = "optionalLimit";
-limit.default_value.reset();
-limit.explanation = "Optional solver-controlled limit.";
-spec.bind(limit, &ScalarConfig::optionalLimit);
-
-spec.equations = {{"concentration", "C", {"diffusion"}, "Scalar equation."}};
+spec.addScalarField("C", "1", "Concentration.");
+spec.physics("diffusivity", &ScalarConfig::material, &ScalarConfig::Material::diffusivity)
+    .unit("m^2/s").defaultValue(0.01).min(0).description("Nonnegative scalar diffusion coefficient.");
+spec.solution("corrections", &ScalarConfig::corrections)
+    .defaultValue(1).min(1).description("Number of explicit correction passes.");
+spec.solution("optionalLimit", &ScalarConfig::optionalLimit)
+    .optional().min(1).description("Optional solver-controlled limit.");
+spec.addEquation("concentration", "C", {"diffusion"}, "Scalar equation.");
 spec.time_methods = {TimeMethod::Euler, TimeMethod::BDF2};
 spec.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
 spec.supports_case_template = true;
@@ -83,24 +63,35 @@ double/int/bool/string 成员分别决定 number/integer/boolean/word 参数类�
 
 运行时仅在初始化解析和绑定一次。循环读取普通成员，不进行参数键查找或动态解释。所有配置参数应通过 `bind()` 登记；直接向 typed description 的 parameters 添加未绑定项，会在读取强类型配置时被拒绝。底层动态工具仍可使用 `ModuleDescription` 与 `problem.read.parameters(spec)`。
 
-## 复用内置描述和外部 SDK
+## 为外部求解器声明描述
 
-内置接口返回强类型描述，转换为 `const ModuleDescription&` 后仍能用于注册、模板和前端工具。复用描述时保留其类型：
+新求解器定义自己的配置结构和描述，不需要 include 或复制内置求解器描述：
 
 ```cpp
-const ConfigurationDescription<builtin::HeatConfig>& description() {
-    static const auto result = [] {
-        auto spec = builtin::heat();
-        spec.name = "customHeat";
-        spec.explanation = "My heat-conduction solver.";
-        return spec;
+struct HeatConfig { double density, heatCapacity, conductivity, source; };
+
+const ConfigurationDescription<HeatConfig>& description() {
+    static const ConfigurationDescription<HeatConfig> spec = [] {
+        ConfigurationDescription<HeatConfig> result;
+        result.name = "customHeat";
+        result.explanation = "My heat-conduction solver.";
+        result.addScalarField("T", "K", "Temperature.");
+        result.physics("density", &HeatConfig::density).unit("kg/m^3").positive().example(1);
+        result.physics("heatCapacity", &HeatConfig::heatCapacity).unit("J/(kg*K)").positive().example(1);
+        result.physics("conductivity", &HeatConfig::conductivity).unit("W/(m*K)").min(0).example(0.1);
+        result.physics("source", &HeatConfig::source).unit("W/m^3").defaultValue(0).example(1);
+        result.addEquation("temperature", "T", {"diffusion"}, "Heat conduction equation.");
+        result.time_methods = {TimeMethod::Euler, TimeMethod::BDF2};
+        result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
+        result.supports_case_template = true;
+        return result;
     }();
-    return result;
+    return spec;
 }
-// SolverRegistration("customHeat", runCustomHeat, &description());
+const SolverRegistration registration("customHeat", runCustomHeat, &description());
 ```
 
-注册引用的描述必须比注册对象存活更久；函数局部静态对象满足这一契约。[external_heat.cpp](../examples/external_heat.cpp) 是完整可编译示例，演示强类型参数、描述方程、组持有的历史和可选步骤事务。[coupled_scalar.cpp](../examples/coupled_scalar.cpp) 演示从头声明双标量模块。外部程序使用同一个 runApplication，即可使用 describe/template 命令。
+字段通过 `addScalarField`、`addVectorField` 和 `addFaceScalarField` 按名称声明，方程通过 `addEquation` 声明。修正场可直接写成 `addScalarField(..., FieldRole::Work).correctionOf("p")`。配置使用 `physics` 或 `solution` 绑定到成员，再用短链设置默认值、单位和范围。注册对象引用的描述应为静态生命周期。[external_heat.cpp](../examples/external_heat.cpp) 是完整示例，[coupled_scalar.cpp](../examples/coupled_scalar.cpp) 演示多方程配置。外部程序使用同一个 `runApplication`，即可使用 describe/template 命令。
 
 ## 字段角色与初始化来源
 
@@ -126,7 +117,7 @@ const ConfigurationDescription<builtin::HeatConfig>& description() {
 | template_value | 教程示范值，不改变必需性 |
 | minimum / maximum / exclusive_minimum / exclusive_maximum | 数值范围及端点 |
 | choices | word 的允许值 |
-| default_factory / default_explanation | 按声明顺序从同一字典中先前的有效值计算默认值，并给出公式说明 |
+| defaultFrom / default_explanation | 按声明顺序从同一字典中先前的有效值计算默认值，并给出公式说明 |
 
 SA 的 saCw1 仍从 saCb1/saCb2/saKappa/saSigma 计算；PISO 的 maxCorrectors 和初始非正交修正次数同样复用依赖默认值。turbulenceCorrectors 保持 optional，由宿主按模型与耦合策略计算，不重复声明描述默认值。
 

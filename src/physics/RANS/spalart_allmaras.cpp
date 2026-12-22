@@ -1,6 +1,6 @@
 #include "api.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "description.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,11 +27,11 @@ public:
                    ScalarField& effectiveViscosity, double density, double viscosity,
              const OperatorOptions& hostMomentumOptions)
         : SpalartAllmaras(problem, velocity, flux, effectiveViscosity, density, viscosity, hostMomentumOptions,
-            problem.read.config(builtin::spalartAllmaras())) {}
+            problem.read.config(spalartAllmarasDescription())) {}
 
     SpalartAllmaras(Case& problem, VectorField& velocity, const ScalarField& flux,
                    ScalarField& effectiveViscosity, double density, double viscosity,
-             const OperatorOptions& hostMomentumOptions, const builtin::SAConfig& parameters)
+             const OperatorOptions& hostMomentumOptions, const SAConfig& parameters)
         : U(velocity), phi(flux), muEff(effectiveViscosity), rho(density), mu(viscosity),
           nuTilda(problem.load.scalarField("nuTilda")),
           wallDistance(problem.load.scalarField("wallDistance")),
@@ -51,7 +51,7 @@ public:
           ct4(parameters.ct4),
           cw1(parameters.cw1),
           momentumOptions(hostMomentumOptions),
-          nuTildaControl(readEquationControl(problem, builtin::spalartAllmaras().equation("nuTildaTransport"), nuTilda)),
+          nuTildaControl(readEquationControl(problem, spalartAllmarasDescription().equation("nuTildaTransport"), nuTilda)),
           nuTildaHistory(time::history(nuTilda))
     {
         mut.useCalculatedBoundary();

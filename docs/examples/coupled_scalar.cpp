@@ -16,10 +16,9 @@ const babelsim::ConfigurationDescription<CoupledConfig>& description() {
         ConfigurationDescription<CoupledConfig> result;
         result.name = "coupledScalar";
         result.explanation = "Two scalar diffusion equations with conservative exchange.";
-        result.fields = {
-            {"T", DescribedFieldType::Scalar, DescribedFieldLocation::Cell, FieldRole::Input, "1", "First scalar.", "1"},
-            {"C", DescribedFieldType::Scalar, DescribedFieldLocation::Cell, FieldRole::Input, "1", "Second scalar.", "0"},
-            {"total", DescribedFieldType::Scalar, DescribedFieldLocation::Cell, FieldRole::Output, "1", "Conserved sum.", "0", FieldInitialization::Computed, {}}};
+        result.addScalarField("T", "1", "First scalar.").template_value = "1";
+        result.addScalarField("C", "1", "Second scalar.");
+        result.addScalarField("total", "1", "Conserved sum.", FieldRole::Output);
         result.physics("diffusivity", &CoupledConfig::diffusivity)
             .unit("m^2/s").min(0).example(0.1).description("Common diffusion coefficient.");
         result.physics("coupling", &CoupledConfig::coupling)
@@ -29,8 +28,8 @@ const babelsim::ConfigurationDescription<CoupledConfig>& description() {
         result.solution("convergence.coupling", &CoupledConfig::tolerance)
             .defaultValue(1e-10).positive().description("Relative change tolerance.");
         result.supports_case_template = true;
-        result.equations = {{"temperature", "T", {"diffusion"}, "First exchange equation."},
-            {"concentration", "C", {"diffusion"}, "Second exchange equation."}};
+        result.addEquation("temperature", "T", {"diffusion"}, "First exchange equation.");
+        result.addEquation("concentration", "C", {"diffusion"}, "Second exchange equation.");
         result.time_methods = {TimeMethod::Euler};
         result.boundary_types = {"fixedValue", "fixedGradient", "zeroGradient", "symmetry"};
         return result;

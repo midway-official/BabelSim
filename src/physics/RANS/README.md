@@ -28,7 +28,7 @@ effectiveViscosity 是动量方程的有效黏度。deviatoricStressRemainder �
 
 physics 字典放 density、dynamicViscosity、turbulenceModel 和模型常数。solution 字典
 放 turbulenceRelaxation、turbulenceTolerance、线性求解器及算法迭代上限。通过
-`problem.read.config(builtin::kOmega())` 等接口读取强类型成员；描述集中维护默认值、范围及文档。宿主显式提供已解析的流体属性、模型选择和动量空间选项，模型不重新读取宿主的 momentum/流体配置，也不访问 entry().tokens。
+各 RANS 模型在本目录自己的 `*_description.cpp` 中声明场、参数和方程。模型代码通过 `problem.read.config(kOmegaDescription())` 等接口读取强类型配置。宿主显式提供已解析的流体属性、模型选择和动量空间选项，模型不重新读取宿主的 momentum/流体配置，也不访问 entry().tokens。
 
 ## 新模型的边界
 

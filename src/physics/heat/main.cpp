@@ -1,7 +1,7 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "babelsim/builtin_descriptions.h"
+#include "description.h"
 #include "babelsim/time_discretization.h"
 #include "babelsim/solver.h"
 #include "babelsim/monitor.h"
@@ -9,7 +9,7 @@
 namespace babelsim {
 SolverResult runHeat(Case& problem) {
     const monitor::Reporter reporter("heat");
-    const auto& spec = builtin::heat();
+    const auto& spec = physics::heat::description();
     const auto config = problem.read.config(spec);
     const auto method = problem.read.methods().time;
 
@@ -37,5 +37,5 @@ SolverResult runHeat(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration heat("heat", runHeat, &builtin::heat());
+const SolverRegistration heat("heat", runHeat, &physics::heat::description());
 }

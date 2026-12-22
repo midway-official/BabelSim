@@ -1,4 +1,9 @@
-#include "babelsim/builtin_descriptions.h"
+#include "../src/physics/heat/description.h"
+#include "../src/physics/transport/description.h"
+#include "../src/physics/simple/description.h"
+#include "../src/physics/transient_simple/description.h"
+#include "../src/physics/piso/description.h"
+#include "../src/physics/RANS/description.h"
 #include "babelsim/case.h"
 #include "babelsim/model_description.h"
 #include "internal/field_access.h"
@@ -44,9 +49,9 @@ void declareHeat(Case& problem) {
 
 int main() {
     TemporaryDirectory temporary;
-    for (const auto* description : std::vector<const ModuleDescription*>{&builtin::heat(), &builtin::transport(), &builtin::simple(),
-        &builtin::transientSimple(), &builtin::piso(), &builtin::spalartAllmaras(),
-        &builtin::kOmega(), &builtin::kEpsilon()}) {
+    for (const auto* description : std::vector<const ModuleDescription*>{&physics::heat::description(), &physics::transport::description(), &physics::simple::description(),
+        &physics::transient_simple::description(), &physics::piso::description(), &rans::spalartAllmarasDescription(),
+        &rans::kOmegaDescription(), &rans::kEpsilonDescription()}) {
         validateModuleDescription(*description);
         require(!description->boundary_types.empty(), "static registration lost boundary metadata");
         const auto json = moduleJson(*description);
@@ -59,16 +64,16 @@ int main() {
         }
     }
     const auto heat = temporary.path / "heat";
-    writeCaseTemplate(builtin::heat(), heat);
+    writeCaseTemplate(physics::heat::description(), heat);
     const auto original = read(heat / "physics/model.bs");
     require(std::filesystem::is_regular_file(heat / "module.schema.json") &&
         std::filesystem::is_regular_file(heat / "README.md"), "template omitted generated description artifacts");
-    rejected([&] { writeCaseTemplate(builtin::heat(), heat); }, "new directory");
+    rejected([&] { writeCaseTemplate(physics::heat::description(), heat); }, "new directory");
     require(read(heat / "physics/model.bs") == original, "existing template was overwritten");
     {
         Case problem(heat, "module-check");
-        validateModuleConfiguration(problem, builtin::heat());
-        const auto parameters = problem.read.parameters(builtin::heat());
+        validateModuleConfiguration(problem, physics::heat::description());
+        const auto parameters = problem.read.parameters(physics::heat::description());
         require(near(parameters.physics.number("density"), 1.0) &&
             near(parameters.physics.number("conductivity"), 0.1), "typed heat values do not match template");
         rejected([&] { (void)parameters.physics.integer("density"); }, "not an integer");
@@ -82,33 +87,33 @@ int main() {
     }
     {
         Case problem(heat, "typed-config");
-        const auto config = problem.read.config(builtin::heat());
+        const auto config = problem.read.config(physics::heat::description());
         require(near(config.density, 1.0) && near(config.heatCapacity, 1.0) &&
             near(config.conductivity, 0.1) && near(config.source, 1.0), "configuration member bindings differ from template");
         rejected([&] { problem.finalizeInitialization(); }, "required field is not declared: T");
         auto& T = problem.load.scalarField("T");
         rejected([&] { problem.finalizeInitialization(); }, "equation is not bound: temperature");
         auto& wrong = problem.create.scalarField("wrong");
-        rejected([&] { (void)equ::createEquation(problem, builtin::heat().equation("temperature"), wrong); }, "requires Case cell unknown T");
+        rejected([&] { (void)equ::createEquation(problem, physics::heat::description().equation("temperature"), wrong); }, "requires Case cell unknown T");
         const ScalarField copy = T;
         (void)readEquationControl(problem, "temperature", copy, {"diffusion"});
         rejected([&] { problem.finalizeInitialization(); }, "equation unknown differs: temperature");
     }
     {
         Case problem(heat, "finalized-config");
-        (void)problem.read.config(builtin::heat());
+        (void)problem.read.config(physics::heat::description());
         auto& T = problem.load.scalarField("T");
         auto clock = time::makeStepper(problem);
         rejected([&] { clock.advance(); }, "call finalizeInitialization()");
         rejected([&] { problem.output.writeNow(); }, "call finalizeInitialization()");
-        auto equation = equ::createEquation(problem, builtin::heat().equation("temperature"), T);
+        auto equation = equ::createEquation(problem, physics::heat::description().equation("temperature"), T);
         const double initialTime = problem.time();
         problem.finalizeInitialization();
         require(problem.time() == initialTime && problem.step() == 0 && clock.step() == 0,
             "finalization advanced physical time");
         require(&problem.fields.scalarField("T") == &T, "finalization invalidated fields");
         rejected([&] { problem.create.scalarField("tooLate"); }, "declarations are closed");
-        rejected([&] { (void)problem.read.config(builtin::heat()); }, "declarations are closed");
+        rejected([&] { (void)problem.read.config(physics::heat::description()); }, "declarations are closed");
         rejected([&] { (void)equ::createEquation(problem, "lateEquation", T); }, "declarations are closed");
         clock.advance();
         require(problem.step() == 1, "finalized clock cannot advance");
@@ -143,12 +148,12 @@ int main() {
     write(heat / "physics/model.bs", "density 0\nheatCapacity 1\nconductivity 0.1\nsource 1\n");
     {
         Case problem(heat, "range-check");
-        rejected([&] { (void)problem.read.parameters(builtin::heat()); }, "model.bs:1: density");
+        rejected([&] { (void)problem.read.parameters(physics::heat::description()); }, "model.bs:1: density");
     }
     write(heat / "physics/model.bs", original + "unrecognized 123\n");
     {
         Case problem(heat, "unused-check");
-        validateModuleConfiguration(problem, builtin::heat());
+        validateModuleConfiguration(problem, physics::heat::description());
         declareHeat(problem);
         rejected([&] { problem.finalizeInitialization(); }, "unrecognized");
     }
@@ -157,7 +162,7 @@ int main() {
     write(heat / "fields/initial/T.field", "field T\n{ type vector location cell internal uniform (0 0 0) }\n");
     {
         Case problem(heat, "field-check");
-        rejected([&] { validateModuleConfiguration(problem, builtin::heat()); }, "input header differs");
+        rejected([&] { validateModuleConfiguration(problem, physics::heat::description()); }, "input header differs");
     }
     write(heat / "fields/initial/T.field", field);
     {
@@ -167,7 +172,7 @@ int main() {
         obsolete.replace(position, std::string("zeroGradient").size(), "mirror");
         write(heat / "fields/initial/T.field", obsolete);
         Case problem(heat, "obsolete-boundary-check");
-        rejected([&] { validateModuleConfiguration(problem, builtin::heat()); }, "does not support boundary type mirror");
+        rejected([&] { validateModuleConfiguration(problem, physics::heat::description()); }, "does not support boundary type mirror");
         rejected([&] { (void)problem.load.scalarField("T"); }, "unknown boundary condition mirror");
         write(heat / "fields/initial/T.field", field);
     }
@@ -179,7 +184,7 @@ int main() {
         write(heat / "fields/initial/T.field", nonuniform);
         write(heat / "fields/initial" / filename, "0 2.5\n");
         Case problem(heat, "keyword-filename-check");
-        validateModuleConfiguration(problem, builtin::heat());
+        validateModuleConfiguration(problem, physics::heat::description());
         declareHeat(problem);
         require(near(detail::fieldData(problem.fields.scalarField("T"))[0], 2.5),
             "header precheck changed nonuniform field reading");
@@ -188,28 +193,28 @@ int main() {
     write(heat / "fields/initial/T.field", field);
     {
         Case problem(heat, "boundary-check");
-        auto limited = builtin::heat(); limited.boundary_types = {"fixedValue"}; limited.supports_case_template = false;
+        auto limited = physics::heat::description(); limited.boundary_types = {"fixedValue"}; limited.supports_case_template = false;
         rejected([&] { validateModuleConfiguration(problem, limited); }, "does not support boundary type zeroGradient");
     }
     auto methods = read(heat / "numerics/methods.bs");
     write(heat / "numerics/methods.bs", "time steady\n" + methods.substr(methods.find('\n') + 1));
     {
         Case problem(heat, "time-check");
-        rejected([&] { validateModuleConfiguration(problem, builtin::heat()); }, "does not support time steady");
+        rejected([&] { validateModuleConfiguration(problem, physics::heat::description()); }, "does not support time steady");
     }
     write(heat / "numerics/methods.bs", methods);
     {
         Case problem(heat, "default-check");
-        const auto sa = readModuleParameters(problem, builtin::spalartAllmaras());
+        const auto sa = readModuleParameters(problem, rans::spalartAllmarasDescription());
         const double expected = 0.1355 / (0.41 * 0.41) + (1.0 + 0.622) / (2.0 / 3.0);
         require(near(sa.physics.number("saCw1"), expected), "SA dependent default changed");
         require(near(sa.solution.number("turbulence.relaxation"), 0.7), "model fraction default changed");
-        rejected([&] { validateModuleConfiguration(problem, builtin::spalartAllmaras()); }, "incompatible with solver");
+        rejected([&] { validateModuleConfiguration(problem, rans::spalartAllmarasDescription()); }, "incompatible with solver");
     }
     write(heat / "physics/model.bs", original + "saCb1 0.2\nsaKappa 0.5\n");
     {
         Case problem(heat, "dependent-default-check");
-        const auto sa = readModuleParameters(problem, builtin::spalartAllmaras());
+        const auto sa = readModuleParameters(problem, rans::spalartAllmarasDescription());
         require(near(sa.physics.number("saCw1"), 0.2/(0.5*0.5) + (1.0+0.622)/(2.0/3.0)),
             "dependent default ignored configured model constants");
     }
@@ -217,11 +222,11 @@ int main() {
     {
         write(heat / "physics/model.bs", "density 1\ndynamicViscosity 0.01\nturbulenceModel laminar\n");
         Case problem(heat, "obsolete-model-check");
-        rejected([&] { (void)problem.read.parameters(builtin::piso()); }, "outside declared choices");
+        rejected([&] { (void)problem.read.parameters(physics::piso::description()); }, "outside declared choices");
         write(heat / "physics/model.bs", original);
     }
     {
-        auto custom = builtin::heat(); custom.name = "customHeat";
+        auto custom = physics::heat::description(); custom.name = "customHeat";
         auto count = ParameterDescription{};
         count.name = "minimumCorrections"; count.dictionary = ParameterDictionary::Solution;
         count.type = ParameterType::Integer; count.required = false; count.default_value = 3;
@@ -233,18 +238,18 @@ int main() {
         rejected([&] { (void)problem.read.parameters(custom); }, "minimumCorrections <= maximumCorrections required");
     }
     {
-        auto malformed = builtin::heat(); malformed.parameters.push_back(malformed.parameters.front());
+        auto malformed = physics::heat::description(); malformed.parameters.push_back(malformed.parameters.front());
         rejected([&] { validateModuleDescription(malformed); }, "duplicate module parameter");
-        malformed = builtin::heat(); malformed.equations[0].unknown = "undeclared";
+        malformed = physics::heat::description(); malformed.equations[0].unknown = "undeclared";
         rejected([&] { validateModuleDescription(malformed); }, "undeclared unknown");
-        malformed = builtin::heat(); malformed.boundary_types = {"fixedValue"};
+        malformed = physics::heat::description(); malformed.boundary_types = {"fixedValue"};
         rejected([&] { writeCaseTemplate(malformed, temporary.path / "unsupported"); }, "requires zeroGradient");
         require(!std::filesystem::exists(temporary.path / "unsupported"), "invalid tutorial created partial output");
-        malformed = builtin::heat(); malformed.fields[0].template_value = "not-a-number";
+        malformed = physics::heat::description(); malformed.fields[0].template_value = "not-a-number";
         rejected([&] { writeCaseTemplate(malformed, temporary.path / "invalid-field"); }, "finite components");
         require(!std::filesystem::exists(temporary.path / "invalid-field"), "invalid field tutorial created partial output");
     }
-    ModuleDescription custom = builtin::heat(); custom.name = "describedExternal";
+    ModuleDescription custom = physics::heat::description(); custom.name = "describedExternal";
     {
         ModuleRegistration registration(custom);
         const auto registered = registeredModuleDescriptions();
@@ -258,7 +263,7 @@ int main() {
     require(std::find(registered.begin(), registered.end(), &custom) == registered.end(),
         "destroyed registration remained discoverable");
     {
-        auto multiline = builtin::heat();
+        auto multiline = physics::heat::description();
         multiline.parameters[0].explanation = "Density | material\nUse SI units.";
         multiline.parameters[0].unit = "kg/m^3\r\nSI";
         require(moduleMarkdown(multiline).find("Density \\| material<br>Use SI units.") != std::string::npos,
