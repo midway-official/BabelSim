@@ -36,35 +36,45 @@ int main() {
     std::filesystem::remove_all(root);
     std::filesystem::copy("cases/heat",root,std::filesystem::copy_options::recursive);
     const std::string defaults="time euler\n"
-        "equation.first.interpolation linear\n"
-        "equation.first.gradient greenGauss\n"
-        "equation.first.convection linearUpwind\n"
-        "equation.first.diffusion orthogonal\n"
-        "equation.first.term.advection.convection upwind\n"
-        "equation.first.coefficientInterpolation corrected\n"
-        "equation.first.coefficientGradient leastSquares\n"
-        "equation.second.interpolation linear\n"
-        "equation.second.gradient leastSquares\n"
-        "equation.second.convection central\n"
-        "equation.second.diffusion orthogonal\n"
-        "operation.pressureGradient.interpolation linear\n"
-        "operation.pressureGradient.gradient leastSquares\n"
-        "operation.pressureGradient.convection upwind\n"
-        "operation.pressureGradient.diffusion orthogonal\n";
+        "equation first {\n"
+        "    interpolation linear\n"
+        "    gradient greenGauss\n"
+        "    convection linearUpwind\n"
+        "    diffusion orthogonal\n"
+        "    term advection { convection upwind }\n"
+        "    coefficientInterpolation corrected\n"
+        "    coefficientGradient leastSquares\n"
+        "}\n"
+        "equation second {\n"
+        "    interpolation linear\n"
+        "    gradient leastSquares\n"
+        "    convection central\n"
+        "    diffusion orthogonal\n"
+        "}\n"
+        "operation pressureGradient {\n"
+        "    interpolation linear\n"
+        "    gradient leastSquares\n"
+        "    convection upwind\n"
+        "    diffusion orthogonal\n"
+        "}\n";
     writeFile(root/"numerics/methods.bs", defaults);
     writeFile(root/"numerics/solution.bs",
-        "linearSolver.first.method bicgstab\n"
-        "linearSolver.first.preconditioner blockJacobi\n"
-        "linearSolver.first.absoluteTol 1e-13\n"
-        "linearSolver.first.relativeTol 1e-7\n"
-        "linearSolver.first.maxIterations 300\n"
-        "linearSolver.first.preconditionerRebuildInterval 5\n"
-        "linearSolver.first.preconditionerReuseIterationGrowth 1.8\n"
-        "linearSolver.second.method cg\n"
-        "linearSolver.second.preconditioner icc\n"
-        "linearSolver.second.absoluteTol 1e-14\n"
-        "linearSolver.second.relativeTol 1e-10\n"
-        "linearSolver.second.maxIterations 1000\n");
+        "linearSolver first {\n"
+        "    method bicgstab\n"
+        "    preconditioner blockJacobi\n"
+        "    absoluteTol 1e-13\n"
+        "    relativeTol 1e-7\n"
+        "    maxIterations 300\n"
+        "    preconditionerRebuildInterval 5\n"
+        "    preconditionerReuseIterationGrowth 1.8\n"
+        "}\n"
+        "linearSolver second {\n"
+        "    method cg\n"
+        "    preconditioner icc\n"
+        "    absoluteTol 1e-14\n"
+        "    relativeTol 1e-10\n"
+        "    maxIterations 1000\n"
+        "}\n");
     {
         Case problem(root);
         auto& x=problem.load.scalarField("T");
@@ -97,27 +107,37 @@ int main() {
             "copy/reset discarded equation identity or options");
         rejects([&]{equ::div(a,phi,1.0,"typo");},"unknown term silently fell back");
     }
-    for (const auto& bad : {"interpolation linear\n", "equation.first.time bdf2\n", "equation.first.gradent leastSquares\n",
-                           "equation.first.term..gradient leastSquares\n",
-                           "equation.first.gradient greenGauss\nequation.first.gradient leastSquares\n",
-                           "equation.first.gradient green_gauss\n",
-                           "equation.first.convection secondOrderUpwind\n",
-                           "equation.first.diffusion limited_corrected\n"}) {
+    for (const auto& bad : {"interpolation linear\n", "equation first { time bdf2 }\n",
+                           "equation first { gradent leastSquares }\n",
+                           "equation first { term { gradient leastSquares } }\n",
+                           "equation first { gradient greenGauss gradient leastSquares }\n",
+                           "equation first { gradient green_gauss }\n",
+                           "equation first { convection secondOrderUpwind }\n",
+                           "equation first { diffusion limited_corrected }\n",
+                           "equation.first.gradient leastSquares\n"}) {
         writeFile(root/"numerics/methods.bs",defaults+bad);
         rejects([&]{readMethodsFile(root/"numerics/methods.bs");},"invalid named numerical configuration accepted");
     }
-    writeFile(root/"numerics/methods.bs",defaults+"equation.typo.gradient leastSquares\n");
+    writeFile(root/"numerics/methods.bs",defaults+"equation typo { gradient leastSquares }\n");
     const auto unused=readMethodsFile(root/"numerics/methods.bs");
     rejects([&]{unused.requireAllUsed();},"unused equation selector accepted");
     // A fully named scalar profile needs neither scalarSolver nor vectorSolver.
     writeFile(root/"numerics/methods.bs",
         "time euler\n"
-        "equation.only.interpolation linear\n"
-        "equation.only.gradient greenGauss\n"
-        "equation.only.convection upwind\n"
-        "equation.only.diffusion orthogonal\n");
-    writeFile(root/"numerics/solution.bs","linearSolver.only.method bicgstab\nlinearSolver.only.preconditioner blockJacobi\n"
-        "linearSolver.only.absoluteTol 1e-14\nlinearSolver.only.relativeTol 1e-10\nlinearSolver.only.maxIterations 100\n");
+        "equation only {\n"
+        "    interpolation linear\n"
+        "    gradient greenGauss\n"
+        "    convection upwind\n"
+        "    diffusion orthogonal\n"
+        "}\n");
+    writeFile(root/"numerics/solution.bs",
+        "linearSolver only {\n"
+        "    method bicgstab\n"
+        "    preconditioner blockJacobi\n"
+        "    absoluteTol 1e-14\n"
+        "    relativeTol 1e-10\n"
+        "    maxIterations 100\n"
+        "}\n");
     {
         Case problem(root); auto& x=problem.load.scalarField("T");
         auto a=equ::createEquation(problem,"only",x);

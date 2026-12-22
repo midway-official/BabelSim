@@ -72,7 +72,7 @@ int main() {
         "babelsim_parameter_api_test.bs";
     {
         std::ofstream file(parameter_path);
-        file << "name kOmega\nactive yes\niterations 12\nstrength 2.5\n";
+        file << "name kOmega\nactive true\niterations 12\nstrength 2.5\n";
     }
     const Parameters typed(parameter_path);
     const auto initial_state = typed.inspect("name");
@@ -117,11 +117,13 @@ int main() {
                           std::filesystem::copy_options::recursive);
     {
         std::ofstream file(override_case / "numerics/solution.bs");
-        file << "linearSolver.temperature.method cg\n"
-             << "linearSolver.temperature.preconditioner icc\n"
-             << "linearSolver.temperature.absoluteTol 1e-13\n"
-             << "linearSolver.temperature.relativeTol 2e-9\n"
-             << "linearSolver.temperature.maxIterations 321\n";
+        file << "linearSolver temperature {\n"
+             << "    method cg\n"
+             << "    preconditioner icc\n"
+             << "    absoluteTol 1e-13\n"
+             << "    relativeTol 2e-9\n"
+             << "    maxIterations 321\n"
+             << "}\n";
     }
     {
         Case custom(override_case);
@@ -174,5 +176,5 @@ int main() {
     catch (const std::exception&) { rejected_old_methods = true; }
     require(rejected_old_methods, "legacy global methods syntax was accepted");
     std::filesystem::remove(old_methods);
-    std::cout << "case_io_test: SIMPLE, heat-compatible and transport dictionaries passed\n";
+    std::cout << "case_io_test: case dictionaries and explicit block settings passed\n";
 }

@@ -229,12 +229,12 @@ for path in list((ROOT / "src/physics").glob("*/main.cpp")) + [
         ROOT / "tests/examples/coupled_scalar.cpp", ROOT / "tests/external/solver.cpp"]:
     assert not re.search(r'MPI_|ParallelContext|HaloExchange|mutableData|\.data\(|'
                          r'RunTime|SparseAssembly', path.read_text()), path
-# Each SIMPLE owns its algorithm and configuration description in its solver folder.
+# Each solver owns its complete algorithm in one main.cpp file. Runtime validation
+# gathers only the parameters, fields and equation terms used by that function.
 for module in ("simple", "transient_simple", "piso"):
-    assert sorted(p.name for p in (ROOT / "src/physics" / module).iterdir()) == [
-        "description.cpp", "description.h", "main.cpp"]
+    assert sorted(p.name for p in (ROOT / "src/physics" / module).iterdir()) == ["main.cpp"]
     text = texts[ROOT / "src/physics" / module / "main.cpp"]
-    assert "equ::solve" in text and "for (int iter" in text
+    assert (re.search(r"(?:\.solve\(|equ::solve\()", text)) and "problem.equation(" in text
     assert "solveIncompressible" not in text
     if module == "piso":
         # Total-pressure Rhie-Chow form: pressure-free HbyA plus temporal
@@ -247,6 +247,8 @@ for module in ("simple", "transient_simple", "piso"):
         assert re.search(r"math::interpolate\(rAU \* gradP(?:, pressureOptions)?\)", text)
     assert "coupling::" not in text
 assert "while (time.value() < time.end())" in texts[ROOT / "src/physics/transient_simple/main.cpp"]
+for path, text in texts.items():
+    assert not re.search(r"\b(?:ModuleDescription|ConfigurationDescription|read\.config\()", text), path
 # The model contract has no data or transport implementation.
 model_api = texts[ROOT / "src/physics/RANS/api.h"]
 assert "virtual TransportResult solveTransport(const ScalarField& kinematics) = 0" in model_api

@@ -33,16 +33,7 @@ struct Case::Implementation {
             return std::visit([](const auto& f) { return f->location(); }, value);
         }
     };
-    struct EquationBinding {
-        const void* field;
-        bool vector;
-        std::vector<std::string> terms;
-    };
-    std::map<std::string, EquationBinding> equation_bindings;
-    std::map<std::string, ModuleDescription> modules;
-
-    const ModuleDescription* prepared_solver = nullptr;
-    ModuleParameters prepared_parameters;
+    std::map<std::string, const void*> equation_bindings;
 
     Implementation(const std::filesystem::path&, const std::string& run_name);
     void requireInitialization() const {
@@ -64,8 +55,6 @@ struct Case::Implementation {
                     T initial = {});
     template <class T>
     Field<T>& existing(const std::string&, FieldLocation);
-    void validateEquationBindings(const ModuleDescription&, const std::string&, const void*) const;
-    void validateModules();
     void validateOutputFields();
     io::OutputFields selectedFields();
     io::OutputFields allFields() const;

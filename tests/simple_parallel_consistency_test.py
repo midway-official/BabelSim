@@ -19,6 +19,11 @@ from compare_parallel_results import read_result
 from polyhedral_mesh import write_hex_v3
 
 
+def block(header, entries):
+    body = "".join(f"    {key} {value}\n" for key, value in entries)
+    return f"{header} {{\n{body}}}\n"
+
+
 def generated_mesh(path, shape, warp):
     nx, ny, nz = shape
     def vid(i,j,k): return i+(nx+1)*(j+(ny+1)*k)
@@ -63,42 +68,31 @@ def prepare(base, name, mode, ghost=3):
         gradient = 'greenGauss' if warp else 'leastSquares'
         convection = 'linearUpwind' if warp else 'upwind'
         diffusion = 'corrected' if warp else 'orthogonal'
-        (target/'numerics/methods.bs').write_text(
-            'time steady\n'
-            f'equation.momentum.interpolation {interpolation}\n'
-            f'equation.momentum.gradient {gradient}\n'
-            f'equation.momentum.convection {convection}\n'
-            f'equation.momentum.diffusion {diffusion}\n'
-            f'equation.pressureCorrection.interpolation {interpolation}\n'
-            f'equation.pressureCorrection.gradient {gradient}\n'
-            f'equation.pressureCorrection.convection {convection}\n'
-            f'equation.pressureCorrection.diffusion {diffusion}\n')
-        (target/'numerics/solution.bs').write_text('coupling.maxIterations 8000\ncoupling.nonOrthogonalCorrections 2\ncoupling.velocityRelaxation 0.5\ncoupling.pressureRelaxation 0.3\nconvergence.continuity 1e-9\nconvergence.velocity 1e-8\nconvergence.pressureCorrection 1e-8\nconvergence.momentum 1e-8\nlinearSolver.momentum.method bicgstab\nlinearSolver.momentum.preconditioner blockJacobi\nlinearSolver.momentum.absoluteTol 1e-15\nlinearSolver.momentum.relativeTol 1e-10\nlinearSolver.momentum.maxIterations 2000\nlinearSolver.pressureCorrection.method cg\nlinearSolver.pressureCorrection.preconditioner hypre\nlinearSolver.pressureCorrection.absoluteTol 1e-15\nlinearSolver.pressureCorrection.relativeTol 1e-10\nlinearSolver.pressureCorrection.maxIterations 2000\n')
+        methods = "time steady\n"
+        for equation in ("momentum", "pressureCorrection"):
+            methods += block(f"equation {equation}", [
+                ("interpolation", interpolation), ("gradient", gradient),
+                ("convection", convection), ("diffusion", diffusion)])
+        (target/'numerics/methods.bs').write_text(methods)
+        coupling = [("maxIterations", 8000)]
+        if warp:
+            coupling.append(("nonOrthogonalCorrections", 2))
+        coupling.extend([("velocityRelaxation", 0.5), ("pressureRelaxation", 0.3)])
+        solution = block("coupling", coupling)
+        solution += block("convergence", [
+            ("continuity", "1e-9"), ("velocity", "1e-8"),
+            ("pressureCorrection", "1e-8"), ("momentum", "1e-8")])
+        solution += block("linearSolver momentum", [
+            ("method", "bicgstab"), ("preconditioner", "blockJacobi"),
+            ("absoluteTol", "1e-15"), ("relativeTol", "1e-10"), ("maxIterations", 2000)])
+        solution += block("linearSolver pressureCorrection", [
+            ("method", "cg"), ("preconditioner", "hypre"),
+            ("absoluteTol", "1e-15"), ("relativeTol", "1e-10"), ("maxIterations", 2000)])
+        (target/'numerics/solution.bs').write_text(solution)
     if mode!='steady':
         methods=target/'numerics/methods.bs'
         methods.write_text(methods.read_text().replace('time steady','time '+mode))
         (target/'control.bs').write_text('startTime 0\nendTime 0.05\ndeltaT 0.01\n')
-        # Stricter inner/outer accuracy for comparing transient pressure at every step.
-        solution=target/'numerics/solution.bs'
-        # Edit both generated dotted profiles and the block profiles in production cases.
-        prefix = ""
-        lines = []
-        for line in solution.read_text().splitlines():
-            if line.endswith("{"):
-                prefix = ".".join(line[:-1].split()) + "."
-            elif line.strip() == "}":
-                prefix = ""
-            elif line.strip():
-                lines.append(prefix + line.strip())
-        options = dict(line.split() for line in lines)
-        options.update({"coupling.maxIterations": "8000", "convergence.velocity": "1e-8",
-                        "convergence.pressureCorrection": "1e-8", "convergence.momentum": "1e-8"})
-        for equation, method, pc in [("momentum","bicgstab","blockJacobi"), ("pressureCorrection","cg","hypre")]:
-            for key, value in [("method",method),("preconditioner",pc),("absoluteTol","1e-15"),
-                               ("relativeTol","1e-10"),("maxIterations","2000")]:
-                options[f"linearSolver.{equation}.{key}"] = value
-        s = "".join(f"{key} {value}\n" for key, value in options.items())
-        solution.write_text(s)
     (target/'output.bs').write_text('directory results\nrun final\nwriteInterval 1\n')
     mesh=next((target/'mesh').glob('*.mesh'))
     mesh_text = mesh.read_text()

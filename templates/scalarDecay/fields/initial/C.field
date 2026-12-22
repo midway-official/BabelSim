@@ -1,0 +1,15 @@
+field C
+{
+    type scalar
+    location cell
+    internal uniform (1)
+    boundary
+    {
+        xmin { type zeroGradient }
+        xmax { type zeroGradient }
+        ymin { type zeroGradient }
+        ymax { type zeroGradient }
+        zmin { type zeroGradient }
+        zmax { type zeroGradient }
+    }
+}

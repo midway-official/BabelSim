@@ -1,0 +1,15 @@
+field p
+{
+    type scalar
+    location cell
+    internal uniform (0)
+    boundary
+    {
+        xmin { type zeroGradient }
+        xmax { type fixedValue value (0) }
+        ymin { type zeroGradient }
+        ymax { type zeroGradient }
+        zmin { type zeroGradient }
+        zmax { type zeroGradient }
+    }
+}

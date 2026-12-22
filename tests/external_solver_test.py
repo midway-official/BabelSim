@@ -44,6 +44,11 @@ def rows(directory, name):
     return values
 
 
+def block(header, entries):
+    body = "".join(f"    {key} {value}\n" for key, value in entries)
+    return f"{header} {{\n{body}}}\n"
+
+
 with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     work = Path(temporary)
     # staged SDK 不含 src/、Eigen 或 MPI 头；Solver 编译阶段只需标准 C++ 编译器。
@@ -214,27 +219,21 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
             "coupled_extension": ["temperature", "concentration"],
             "vector_extension": ["momentum", "pressureCorrection"],
         }
-        methods = ["time euler"]
+        methods = "time euler\n"
         for name in method_profiles[solver]:
-            methods.extend([
-                f"equation.{name}.interpolation corrected",
-                f"equation.{name}.gradient leastSquares",
-                f"equation.{name}.convection upwind",
-                f"equation.{name}.diffusion corrected",
-            ])
-        (case / "numerics/methods.bs").write_text("\n".join(methods) + "\n")
-        solutions = []
+            methods += block(f"equation {name}", [
+                ("interpolation", "corrected"), ("gradient", "leastSquares"),
+                ("convection", "upwind"), ("diffusion", "corrected")])
+        (case / "numerics/methods.bs").write_text(methods)
+        solutions = ""
         for name in method_profiles[solver]:
             ksp = "cg" if name == "pressureCorrection" else "bicgstab"
             pc = "hypre" if name == "pressureCorrection" else "blockJacobi"
-            solutions.extend([
-                f"linearSolver.{name}.method {ksp}",
-                f"linearSolver.{name}.preconditioner {pc}",
-                f"linearSolver.{name}.absoluteTol 1e-14",
-                f"linearSolver.{name}.relativeTol 1e-10",
-                f"linearSolver.{name}.maxIterations 1000",
-            ])
-        (case / "numerics/solution.bs").write_text("\n".join(solutions) + "\n")
+            solutions += block(f"linearSolver {name}", [
+                ("method", ksp), ("preconditioner", pc),
+                ("absoluteTol", "1e-14"), ("relativeTol", "1e-10"),
+                ("maxIterations", 1000)])
+        (case / "numerics/solution.bs").write_text(solutions)
         field = (case / "fields/initial/T.field").read_text().replace("field T", "field C")
         field = field.replace("type fixedValue value (1)", "type zeroGradient")
         field = field.replace("type fixedValue value (0)", "type zeroGradient")

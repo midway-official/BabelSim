@@ -7,7 +7,6 @@
 #include "babelsim/equ.h"
 #include "babelsim/methods.h"
 #include "babelsim/solver_control.h"
-#include "babelsim/model_description.h"
 
 #include <memory>
 
@@ -167,19 +166,15 @@ public:
     public:
         Read(const Read&) = delete;
         Read& operator=(const Read&) = delete;
-        // Configuration only: no field creation or time advancement. Dictionaries
-        // and methods are loaded once; parameters applies the module description.
+        // Reading a key records its use in the original .bs dictionary.
         const Parameters& physics() const;
         const Parameters& solution() const;
-        ModuleParameters parameters(const ModuleDescription&) const;
-        ModuleParameters config(const ModuleDescription& description) const {
-            return parameters(description);
-        }
+        ParameterBlock physics(const std::string& block) const { return {physics(), block}; }
+        ParameterBlock solution(const std::string& block) const { return {solution(), block}; }
+        TimeMethod timeMethod(std::initializer_list<TimeMethod> supported) const;
         const Methods& methods() const;
         const TimeControl& timeControl() const;
         const OutputControl& outputControl() const;
-        // Expose a solver-dependent fallback to -show-config.
-        void resolvedDefault(const std::string& name, const std::string& value) const;
     };
 
     Load load;
@@ -211,15 +206,17 @@ public:
     } output;
     bool restarting() const { return !definition().restart.run.empty(); }
     time::Clock timeStepper() { return time::Clock(*this); }
-    template<class T> equ::Equation<T> equation(const std::string& name, Field<T>& field) {
-        return equ::createEquation(*this, equationDescription(name,field.name()), field);
+    // Only name the spatial terms that need discretization profiles.
+    template<class T> equ::Equation<T> equation(const std::string& name, Field<T>& field,
+                                                std::initializer_list<std::string> terms) {
+        return equ::createEquation(*this, name, field, terms);
     }
 
     // Procedural lifecycle: these calls never advance field histories.
     void setTime(double value, int step, double dt);
     double time() const;
     int step() const;
-    // Validate declared modules, fields, equation bindings and consumed config;
+    // Validate fields, equation bindings and consumed config;
     // then close declarations. Does not advance time, save history or solve.
     void finalizeInitialization();
     // True for CLI inspection. Defer optional startup solves until after validation.
@@ -232,20 +229,15 @@ public:
     PerformanceCounters localPerformance() const;
 
 private:
-    EquationDescription equationDescription(const std::string&,const std::string&) const;
     friend class time::Clock;
     friend class TimeStepper;
-    void prepareSolver(const ModuleDescription&);
     friend int runApplication(int argc, char* argv[], void (*onError)(const char*));
-    template<class T, class Terms> EquationControl bindEquationControl(const std::string&,
-        const Field<T>&, const Terms&, const std::string& expectedUnknown = {}) const;
-    void bindEquationIdentity(const std::string&, const void*, bool, const std::vector<std::string>&) const;
+    template<class T> EquationControl bindEquationControl(const std::string&,
+        const Field<T>&, std::initializer_list<std::string>) const;
     friend EquationControl readEquationControl(const Case&, const std::string&, const ScalarField&,
         std::initializer_list<std::string>);
     friend EquationControl readEquationControl(const Case&, const std::string&, const VectorField&,
         std::initializer_list<std::string>);
-    friend EquationControl readEquationControl(const Case&, const EquationDescription&, const ScalarField&);
-    friend EquationControl readEquationControl(const Case&, const EquationDescription&, const VectorField&);
     void selectOutput(const std::string& name, const void* field, bool enabled);
     struct Implementation;
     std::unique_ptr<Implementation> m_implementation;

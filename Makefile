@@ -71,13 +71,12 @@ SOURCES := $(foreach dir,$(FRAMEWORK_DIRS),$(wildcard $(dir)/*.cpp)) \
            $(filter-out $(SOLVER_SOURCES),$(wildcard src/physics/*/*.cpp))
 OBJECTS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SOURCES))
 BACKEND_OBJECTS := $(patsubst %.cpp,$(BUILD)/backend-objects/%.o,$(BACKEND_SOURCES))
-OBJECTS += $(BACKEND_OBJECTS)
+OBJECTS += $(BACKEND_OBJECTS) $(BUILD)/io/templates.o
 SOLVER_OBJECTS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SOLVER_SOURCES))
 HEADERS := $(wildcard include/babelsim/*.h)
 TEST_SUPPORT_HEADERS := $(wildcard tests/support/*.h)
 
 TEST_SOURCES := tests/numerical_configuration_test.cpp \
-                tests/module_description_test.cpp \
                 tests/time_tools_test.cpp \
                 tests/procedural_equation_test.cpp \
                 tests/monitor_test.cpp \
@@ -167,6 +166,16 @@ $(BUILD)/backend-objects/%.o: %.cpp Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
+# Optional tutorials are ordinary case files. Repack only when their content changes.
+$(BUILD)/io/templates.cpp: FORCE tools/embed_templates.py
+	@mkdir -p $(dir $@)
+	@python3 tools/embed_templates.py > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@$(RM) $@.tmp
+
+$(BUILD)/io/templates.o: $(BUILD)/io/templates.cpp Makefile
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD)/%.o: src/%.cpp Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -229,9 +238,8 @@ test-rans: $(BUILD)/babelsim-solve $(BUILD)/rans_equations_test
 test-scalar-time: $(BUILD)/babelsim-solve
 	python3 tests/scalar_time_order_test.py --solver $(BUILD)/babelsim-solve
 
-test-descriptions: $(BUILD)/babelsim-solve $(BUILD)/module_description_test
-	$(BUILD)/module_description_test
-	python3 tests/module_description_workflow_test.py --solver $(BUILD)/babelsim-solve
+test-case-templates: $(BUILD)/babelsim-solve
+	python3 tests/case_template_workflow_test.py --solver $(BUILD)/babelsim-solve
 
 test-simple-parallel: $(BUILD)/babelsim-solve
 	python3 tests/simple_parallel_consistency_test.py --solver $(BUILD)/babelsim-solve
@@ -242,7 +250,7 @@ test-full:
 	$(MAKE) test-workflow
 	$(MAKE) test-external
 	$(MAKE) test-backend
-	$(MAKE) test-descriptions
+	$(MAKE) test-case-templates
 	$(MAKE) test-piso-coupling
 	$(MAKE) test-rans
 	$(MAKE) test-scalar-time
@@ -321,7 +329,7 @@ validate: test validate-cavity validate-poiseuille
 clean:
 	python3 dependencies/build_petsc.py $(PETSC_BUILD_ARGS) --clean
 
-.PHONY: all petsc petsc-check debug test test-full test-backend test-piso-coupling test-architecture test-external test-workflow test-rans test-scalar-time test-descriptions test-simple-parallel test-mpi test-mpi-heat test-mpi-poiseuille postprocess-mpi-poiseuille \
+.PHONY: all petsc petsc-check debug test test-full test-backend test-piso-coupling test-architecture test-external test-workflow test-rans test-scalar-time test-case-templates test-simple-parallel test-mpi test-mpi-heat test-mpi-poiseuille postprocess-mpi-poiseuille \
 	validate validate-cavity validate-poiseuille clean
 
 -include $(OBJECTS:.o=.d) $(SOLVER_OBJECTS:.o=.d)

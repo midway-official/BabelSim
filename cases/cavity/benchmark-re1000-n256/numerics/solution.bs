@@ -7,6 +7,8 @@ coupling {
 convergence {
     continuity 1e-8
     velocity 3e-3
+    momentum 1e-6
+    pressureCorrection 1e-6
 }
 
 linearSolver momentum {

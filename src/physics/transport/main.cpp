@@ -1,7 +1,6 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "description.h"
 #include "babelsim/time_discretization.h"
 #include "babelsim/solver.h"
 #include "babelsim/monitor.h"
@@ -9,18 +8,16 @@
 namespace babelsim {
 SolverResult runTransport(Case& problem) {
     const monitor::Reporter reporter("transport");
-    const auto& spec = physics::transport::description();
-    const auto config = problem.read.config(spec);
-    const auto& physics = config.physics;
+    const auto method = problem.read.timeMethod({TimeMethod::Euler, TimeMethod::BDF2});
+    const auto& physics = problem.read.physics();
     const double storage = physics.number("storage");
     const double diffusivity = physics.number("diffusivity");
     const double source = physics.number("source");
-    const auto method = problem.read.methods().time;
 
     auto& C = problem.load.scalarField("C");
     auto& U = problem.load.vectorField("U");
     auto& phi = problem.create.faceScalarField("phi");
-    auto transport = problem.equation("transport", C);
+    auto transport = problem.equation("transport", C, {"convection", "diffusion"});
     phi = math::flux(U, transport.options());
     C.setBoundaryFlux(phi);
     auto time = problem.timeStepper();
@@ -47,5 +44,5 @@ SolverResult runTransport(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration transport(physics::transport::description(), runTransport);
+const SolverRegistration transport("transport", runTransport, "Scalar advection and diffusion with prescribed velocity.");
 }

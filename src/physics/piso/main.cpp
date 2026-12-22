@@ -1,7 +1,6 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "description.h"
 #include "babelsim/time_discretization.h"
 #include "babelsim/geometry.h"
 #include "babelsim/solver.h"
@@ -80,55 +79,52 @@ ConsistentResponse consistentResponse(const equ::Equation<Vec3>& momentum,
 // 修正步不做压力欠松弛。瞬态 SIMPLE 则相反：
 // 步内反复做带欠松弛的动量/压力迭代直到收敛，没有独立修正结构。
 // maxIterations 把整个预测--修正流程重复为 Picard 外层迭代，只用于非线性项与
-// 湍流模型的耦合，默认 1 即标准 PISO。
+// 湍流模型的耦合，设为 1 即标准 PISO。
 // 动量预测可以欠松弛：修正步始终施加完整修正，因此修正后通量的守恒性与
-// velocityRelaxation 无关。默认 1 为不欠松弛的 PISO；若指定小于 1，使用实际
+// velocityRelaxation 无关。设为 1 为不欠松弛的 PISO；若指定小于 1，使用实际
 // 松弛后矩阵的对角响应，不再通过 SIMPLE 风格的额外缩放取消该响应。
 SolverResult runPiso(Case& problem) {
     const monitor::Reporter reporter("PISO");
-    const auto& spec = physics::piso::description();
-    const auto config = problem.read.config(spec);
-    const auto fluid = rans::FluidConfig::read(config);
-    const auto& solution = config.solution;
-    const auto nCorrectors = solution.integer("coupling.nCorrectors");
-    const auto maxCorrectors = solution.integer("coupling.maxCorrectors");
-    const auto maxIterations = solution.integer("coupling.maxIterations");
-    const auto initialNonOrthogonalCorrections =
-        solution.integer("coupling.initialNonOrthogonalCorrections");
-    const auto nonOrthogonalCorrections = solution.integer("coupling.nonOrthogonalCorrections");
-    const auto initializePotentialFlow = solution.integer("coupling.initializePotentialFlow");
-    const auto consistentPressureCorrection = solution.integer("coupling.consistentPressureCorrection");
-    const auto velocityRelaxation = solution.number("coupling.velocityRelaxation");
-    const auto couplingTolerance = solution.number("convergence.coupling");
-    const auto continuityTolerance = solution.number("convergence.continuity");
-    const auto velocityTolerance = solution.number("convergence.velocity");
-    const auto momentumTolerance = solution.number("convergence.momentum");
-    const auto pressureCorrectionTolerance = solution.number("convergence.pressureCorrection");
-    const auto turbulenceMode = solution.word("turbulence.coupling");
-    const auto turbulenceMaxIterations = solution.integer("turbulence.maxIterations");
-    std::optional<double> intermediatePressureRelativeTolerance;
-    if (solution.contains("coupling.intermediatePressureRelativeTolerance"))
-        intermediatePressureRelativeTolerance =
-            solution.number("coupling.intermediatePressureRelativeTolerance");
-    std::optional<int> configuredTurbulenceCorrectors;
-    if (solution.contains("turbulence.correctors"))
-        configuredTurbulenceCorrectors = solution.integer("turbulence.correctors");
-    const auto& methods = problem.read.methods();
+    const auto method = problem.read.timeMethod({TimeMethod::Euler, TimeMethod::BDF2});
+    const auto fluid = rans::FluidConfig::read(problem.read.physics());
+    const auto coupling = problem.read.solution("coupling");
+    const auto convergence = problem.read.solution("convergence");
+    const int maxIterations = coupling.integer("maxIterations");
+    const int nCorrectors = coupling.integer("nCorrectors");
+    const double velocityRelaxation = coupling.number("velocityRelaxation");
+    const bool initializePotentialFlow = coupling.boolean("initializePotentialFlow");
+    const bool consistentPressureCorrection = coupling.boolean("consistentPressureCorrection");
+    const double continuityTolerance = convergence.number("continuity");
+
+    // A fixed number of correctors needs no residual gate or extra iteration limit.
+    std::optional<double> couplingTolerance;
+    int maxCorrectors = nCorrectors;
+    if (convergence.contains("coupling")) {
+        couplingTolerance = convergence.number("coupling");
+        maxCorrectors = coupling.integer("maxCorrectors");
+    }
+    if (maxIterations < 1 || nCorrectors < 1 || maxCorrectors < nCorrectors)
+        throw std::invalid_argument("PISO requires a momentum pass and 1 <= nCorrectors <= maxCorrectors");
+    struct OuterTolerances { double velocity, momentum, pressure; };
+    std::optional<OuterTolerances> outer;
+    if (maxIterations > 1)
+        outer = OuterTolerances{convergence.number("velocity"), convergence.number("momentum"),
+                                convergence.number("pressureCorrection")};
 
     auto& U = problem.load.vectorField("U");
     auto& p = problem.load.scalarField("p");
     auto& phi = problem.create.faceScalarField("phi");
     auto& pPrime = problem.create.correctionField(p, "pPrime");
-    auto momentumEquation = problem.equation("momentum", U);
-    const auto pressureControl = readEquationControl(problem, spec.equation("pressureCorrection"), p);
+    auto momentumEquation = problem.equation("momentum", U, {"convection", "diffusion"});
+    const auto pressureControl = readEquationControl(problem, "pressureCorrection", p, {"diffusion"});
     equ::ScalarDiffusion pressureEquation(p, pressureControl, "diffusion");
     // The auxiliary initial projection reuses the pressure numerical profile.
     auto potentialEquation = equ::createEquation(pPrime, pressureControl);
     const auto pressureOptions = pressureControl.options("diffusion");
     auto intermediatePressure = pressureControl.linear;
-    if (intermediatePressureRelativeTolerance) {
-        intermediatePressure.relative_tolerance =
-            *intermediatePressureRelativeTolerance;
+    const bool stagedPressure = coupling.contains("intermediatePressureRelativeTolerance");
+    if (stagedPressure) {
+        intermediatePressure.relative_tolerance = coupling.number("intermediatePressureRelativeTolerance");
         if (nCorrectors < 2 ||
             intermediatePressure.relative_tolerance <= pressureControl.linear.relative_tolerance ||
             intermediatePressure.relative_tolerance >= 1.0) {
@@ -137,10 +133,10 @@ SolverResult runPiso(Case& problem) {
                 "tolerance between the final pressure relative tolerance and 1");
         }
     }
-    const int pressureSolves = pressureOptions.diffusion == DiffusionMethod::Orthogonal
-        ? 1 : nonOrthogonalCorrections + 1;
-    const int initialPressureSolves = pressureOptions.diffusion == DiffusionMethod::Orthogonal
-        ? 1 : initialNonOrthogonalCorrections + 1;
+    const bool orthogonal = pressureOptions.diffusion == DiffusionMethod::Orthogonal;
+    const int pressureSolves = orthogonal ? 1 : coupling.integer("nonOrthogonalCorrections") + 1;
+    const int initialPressureSolves = !initializePotentialFlow || orthogonal
+        ? 1 : coupling.integer("initialNonOrthogonalCorrections") + 1;
 
     phi = math::flux(U, pressureOptions);
     if (initializePotentialFlow && !problem.checking() && !problem.restarting()) {
@@ -166,25 +162,22 @@ SolverResult runPiso(Case& problem) {
     // Model inputs and histories use the final projected initial state.
     auto turbulence = rans::create(problem, U, phi, fluid, momentumEquation.options());
     const auto& muEff = turbulence.effectiveViscosity();
-    const bool segregatedTurbulence = turbulenceMode == "segregated";
-    if (segregatedTurbulence && maxIterations != 1)
-        throw std::invalid_argument("segregated turbulence requires one PISO momentum pass");
-    if (segregatedTurbulence && turbulence
-        && turbulence.relaxation() != 1.0)
-        throw std::invalid_argument("single-pass transient turbulence requires turbulence.relaxation 1");
-    // With one momentum pass, converge the model's relaxed transport equations
-    // at the SAME time level. Otherwise relaxation changes physical time rates.
-    // Group model Picard solves before rebuilding the flow equations. History
-    // is still saved exactly once per physical step. The legacy multi-pass
-    // default remains one model correction per flow pass.
-    const int turbulenceCorrections = configuredTurbulenceCorrectors ? *configuredTurbulenceCorrectors
-        : (turbulence && maxIterations == 1 && !segregatedTurbulence ? turbulenceMaxIterations : 1);
-    if (problem.checking()) {
-        problem.read.resolvedDefault("solution.turbulence.correctors",std::to_string(turbulenceCorrections));
-        problem.read.resolvedDefault("solution.coupling.intermediatePressureRelativeTolerance","off");
+    bool segregatedTurbulence = false;
+    int turbulenceCorrections = 0;
+    if (turbulence) {
+        const auto transport = problem.read.solution("turbulence");
+        const auto mode = transport.word("coupling");
+        if (mode != "segregated" && mode != "iterated")
+            throw std::invalid_argument("turbulence.coupling must be segregated or iterated");
+        segregatedTurbulence = mode == "segregated";
+        turbulenceCorrections = transport.integer("correctors");
+        if (turbulenceCorrections < 1)
+            throw std::invalid_argument("turbulence.correctors must allow at least one transport solve");
+        if (segregatedTurbulence && (maxIterations != 1 || turbulenceCorrections != 1))
+            throw std::invalid_argument("segregated turbulence requires one momentum pass and one transport correction");
+        if (segregatedTurbulence && turbulence.relaxation() != 1.0)
+            throw std::invalid_argument("single-pass transient turbulence requires turbulence.relaxation 1");
     }
-    if (segregatedTurbulence && turbulenceCorrections != 1)
-        throw std::invalid_argument("segregated turbulence requires one transport correction");
     const auto V = geometry::cellVolumes(problem.mesh());
     auto time = problem.timeStepper();
     auto& U_old = time.history(U);
@@ -199,7 +192,7 @@ SolverResult runPiso(Case& problem) {
         time.advance();
         turbulence.beginStep();
         const auto temporalFlux = fluid.density * temporalFluxCorrection(
-            U_old, phi_old, methods.time, pressureOptions);
+            U_old, phi_old, method, pressureOptions);
         // Only pressure solves update p during the step. The last corrector
         // supplies the gradient used by the next momentum predictor.
         auto pressureGradient = math::grad(p, pressureOptions);
@@ -211,11 +204,11 @@ SolverResult runPiso(Case& problem) {
             // 动量预测：每个时间步求解一次，除非要求额外的外层迭代。
             momentumEquation.reset();
             equ::ddt(momentumEquation, fluid.density, U_old);
-            equ::div(momentumEquation, phi, fluid.density, "convection");
-            equ::laplacian(momentumEquation, muEff, -1, "diffusion");
+            momentumEquation.convection(phi, fluid.density);
+            momentumEquation.diffusion(muEff);
             equ::source(momentumEquation, -pressureGradient);
             if (turbulence)
-            equ::source(momentumEquation, math::div(
+                equ::source(momentumEquation, math::div(
                 turbulence.deviatoricStressRemainder(U), momentumEquation.options()));
 
             // 在松弛或预测之前测量当前外层迭代的方程残差。
@@ -267,7 +260,7 @@ SolverResult runPiso(Case& problem) {
                     HbyA += consistent->velocityChange * pressureGradient;
                 }
                 const auto pressureSourceTerm = -math::div(phiH);
-                const bool intermediate = intermediatePressureRelativeTolerance &&
+                const bool intermediate = stagedPressure &&
                                           corrector + 1 < nCorrectors;
                 const auto& linear = intermediate ? intermediatePressure : pressureControl.linear;
                 // Solve for total pressure. A limited non-orthogonal flux is
@@ -299,7 +292,7 @@ SolverResult runPiso(Case& problem) {
                 if (corrector == 0) firstCouplingResidual = couplingResidual;
                 correctionsUsed = corrector + 1;
                 const bool correctionDone = correctionsUsed >= nCorrectors
-                    && couplingResidual <= couplingTolerance;
+                    && (!couplingTolerance || couplingResidual <= *couplingTolerance);
                 if (corrector == 0 || correctionDone || correctionsUsed == maxCorrectors)
                     reporter.record({{"corrector", corrector + 1},
                         {"Umax", math::max(math::mag(U))},
@@ -333,12 +326,12 @@ SolverResult runPiso(Case& problem) {
             // A conservative flux does not excuse a failed linear solve.
             // Physical changes between time levels are not steady convergence.
             const bool stepAccepted = diagnostics::all(linearConverged && mass.relative <= continuityTolerance
-                && couplingResidual <= couplingTolerance);
+                && (!couplingTolerance || couplingResidual <= *couplingTolerance));
             // 单次 PISO 不要求物理速度变化趋零；湍流的松弛输运仍须在本时间层收敛。
-            const bool outerSettled = diagnostics::all(rU <= momentumTolerance
-                && dU <= velocityTolerance && dP <= pressureCorrectionTolerance && turbulenceConverged);
-            converged = stepAccepted && (maxIterations == 1
-                ? (segregatedTurbulence || turbulenceConverged) : outerSettled);
+            const bool settled = outer
+                ? rU <= outer->momentum && dU <= outer->velocity && dP <= outer->pressure && turbulenceConverged
+                : segregatedTurbulence || turbulenceConverged;
+            converged = stepAccepted && settled;
 
             problem.output.metric("U",velocitySolve.relative_residual);
             problem.output.metric("p",pressureLinearResidual);
@@ -359,5 +352,5 @@ SolverResult runPiso(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration piso(physics::piso::description(), runPiso);
+const SolverRegistration piso("piso", runPiso, "Transient incompressible PISO coupling.");
 }

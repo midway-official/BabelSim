@@ -4,7 +4,6 @@
 
 namespace babelsim {
 class Case;
-struct ModuleDescription;
 using ApplicationErrorHandler = void (*)(const char* message);
 
 // Physics reports a numerical outcome; only the application maps it to an exit
@@ -16,25 +15,37 @@ struct SolverResult {
     static SolverResult numericalFailure() { return {SolveStatus::NumericalFailure}; }
 };
 
-// 每个 Solver 在自己的源文件命名空间作用域注册一次，名称使用字符串字面量。
-// 注册只连接描述项：无堆分配、异常或 MPI 调用，校验与分派在 runApplication 内完成。
-// 对象及名称必须在应用运行期间保持有效；不支持运行中的并发注册或动态插件卸载。
-class SolverRegistration {
-public:
-    SolverRegistration(const char* name, SolverResult (*run)(Case&),
-        const ModuleDescription* description = nullptr) noexcept;
-    SolverRegistration(const ModuleDescription& description, SolverResult (*run)(Case&)) noexcept;
-    ~SolverRegistration() noexcept;
-    SolverRegistration(const SolverRegistration&) = delete;
-    SolverRegistration& operator=(const SolverRegistration&) = delete;
+// Register once at namespace scope. The optional summary is used only by -describe.
+// Names and summaries must outlive the registration (use string literals).
+class ModuleRegistration {
+protected:
+    using Runner = SolverResult (*)(Case&);
+    ModuleRegistration(const char* name, Runner run, const char* summary, bool solver) noexcept;
+    ~ModuleRegistration() noexcept;
 
 private:
+    ModuleRegistration(const ModuleRegistration&) = delete;
+    ModuleRegistration& operator=(const ModuleRegistration&) = delete;
     const char* m_name;
-    SolverResult (*m_run)(Case&);
-    const ModuleDescription* m_description;
-    mutable const SolverRegistration* m_next;
-    static const SolverRegistration*& first() noexcept;
+    Runner m_run;
+    const char* m_summary;
+    bool m_solver;
+    mutable const ModuleRegistration* m_next;
+    static const ModuleRegistration*& first() noexcept;
     friend int runApplication(int argc, char* argv[], ApplicationErrorHandler);
+};
+
+class SolverRegistration final : public ModuleRegistration {
+public:
+    SolverRegistration(const char* name, Runner run, const char* summary = "") noexcept
+        : ModuleRegistration(name, run, summary, true) {}
+};
+
+// Optional discovery for models selected by a host solver.
+class ModelRegistration final : public ModuleRegistration {
+public:
+    explicit ModelRegistration(const char* name, const char* summary = "") noexcept
+        : ModuleRegistration(name, nullptr, summary, false) {}
 };
 
 // Dispatch and MPI lifetime. Numerical runs never write results implicitly;

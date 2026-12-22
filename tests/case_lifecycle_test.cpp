@@ -116,6 +116,7 @@ int main() {
         problem.load.vectorField("U"); problem.load.scalarField("p"); problem.create.faceScalarField("phi");
         problem.read.physics().positive("density");
         problem.read.physics().positive("dynamicViscosity");
+        problem.read.physics().word("turbulenceModel");
         readSimpleControl(problem.read.solution());
         readEquationControl(problem, "momentum", problem.load.vectorField("U"));
         readEquationControl(problem, "pressureCorrection", problem.load.scalarField("p"));

@@ -3,13 +3,12 @@ coupling {
     nCorrectors 3
     nonOrthogonalCorrections 2
     velocityRelaxation 1.0
+    initializePotentialFlow false
+    consistentPressureCorrection false
 }
 
 convergence {
     continuity 1.0e-7
-    velocity 1.0e-7
-    momentum 1.0e-6
-    pressureCorrection 1.0e-7
 }
 
 linearSolver momentum {

@@ -22,7 +22,7 @@ python3 tools/compare_parallel_results.py \
 
 ### 检查与修改
 
-应保存 C 和给定 U，输出 5 个物理时刻，串并行比较通过。观察 C 从入口向域内传播，明确最终时间很短，并不代表整个域达到稳态。将 `equation.transport.convection` 从 upwind 改为 linearUpwind，使用新的运行名对比过渡区域与过冲；保持其余输入不变。
+应保存 C 和给定 U，输出 5 个物理时刻，串并行比较通过。观察 C 从入口向域内传播，明确最终时间很短，并不代表整个域达到稳态。将 `numerics/methods.bs` 中 `equation transport` 块的 `convection` 从 upwind 改为 linearUpwind，使用新的运行名对比过渡区域与过冲；保持其余输入不变。
 
 若想求解由 C 反作用于 U 的耦合问题，不能仅修改 solver 的一个参数，应开发新的耦合算法。
 
@@ -60,16 +60,21 @@ build/babelsim-post -case work/piso -run serial -time all -format vtk
 几何与层流物性同通道示例，methods 使用 Euler、dt=0.01，5 步到 0.05。关键 solution 设置为：
 
 ```text
-maxIterations 1
-nCorrectors 2
-maxCorrectors 4
-velocityRelaxation 1
-continuityTolerance 1e-8
+coupling {
+    maxIterations 1
+    nCorrectors 2
+    maxCorrectors 4
+    velocityRelaxation 1
+}
+
+convergence {
+    continuity 1e-8
+}
 ```
 
 这里的 `coupling.maxIterations` 限制每个时间步的压力校正循环，线性迭代上限位于各 `linearSolver` 方程块中。示例未设置严格的耦合收敛阈值，因此可以观察入门运行。检查 `rCoupling`、`CoMax` 和质量指标后，再为研究问题明确配置耦合阈值并做时间步研究。
 
-如果把 `convergence.coupling` 收紧，最大校正次数仍可能不足，此时失败应作为数值诊断依据。增加 `coupling.maxCorrectors` 或减小时间步后需重新对比结果，不能只屏蔽退出码。
+如果把 `convergence` 块中的 `coupling` 收紧，最大校正次数仍可能不足，此时失败应作为数值诊断依据。增加 `coupling.maxCorrectors` 或减小时间步后需重新对比结果，不能只屏蔽退出码。
 
 ## 示例 D：程序调用与二次开发
 

@@ -53,6 +53,8 @@ private:
 class Parameters {
 public:
     explicit Parameters(const std::filesystem::path& path);
+    Parameters(const Parameters&) = delete;
+    Parameters& operator=(const Parameters&) = delete;
     Vec3 vector(const std::string& key) const;
     Tensor3 tensor(const std::string& key) const;
     std::vector<double> array(const std::string& key) const;
@@ -85,6 +87,29 @@ private:
     std::vector<ConfigLine> m_lines;
     mutable std::vector<bool> m_used;
     [[noreturn]] void invalid(const ConfigLine& line, const std::string& message) const;
+};
+
+// A block borrows the Case dictionary. Copies share its access log and diagnostics.
+class ParameterBlock {
+public:
+    ParameterBlock(const Parameters& input, const std::string& name)
+        : input_(input), prefix_(name + ".") {}
+    bool contains(const std::string& key) const { return input_.contains(prefix_ + key); }
+    double number(const std::string& key) const { return input_.number(prefix_ + key); }
+    double fraction(const std::string& key, double fallback) const {
+        return input_.fraction(prefix_ + key, fallback);
+    }
+    int integer(const std::string& key) const { return input_.integer(prefix_ + key); }
+    bool boolean(const std::string& key) const { return input_.boolean(prefix_ + key); }
+    std::string word(const std::string& key) const { return input_.word(prefix_ + key); }
+    Vec3 vector(const std::string& key) const { return input_.vector(prefix_ + key); }
+    Tensor3 tensor(const std::string& key) const { return input_.tensor(prefix_ + key); }
+    std::vector<double> array(const std::string& key) const { return input_.array(prefix_ + key); }
+    NumericTable table(const std::string& key) const { return input_.table(prefix_ + key); }
+
+private:
+    const Parameters& input_;
+    std::string prefix_;
 };
 
 }  // babelsim 命名空间

@@ -33,17 +33,20 @@ int main(int argc, char** argv) {
         const auto model_name = problem.read.physics().word("turbulenceModel");
         if (model_name == "SA")
             problem.load.scalarField("nuTilda").setBoundary(0, fixedValue(0.0));
-        for(const char* key:{"coupling.maxIterations","coupling.nonOrthogonalCorrections","coupling.velocityRelaxation",
-            "coupling.pressureRelaxation","convergence.continuity","convergence.velocity","convergence.momentum",
-            "convergence.pressureCorrection"})
-            if(problem.read.solution().contains(key)) (void)problem.read.solution().number(key);
+        const auto coupling = problem.read.solution("coupling");
+        const auto convergence = problem.read.solution("convergence");
+        for(const char* key:{"maxIterations","nonOrthogonalCorrections","velocityRelaxation",
+            "pressureRelaxation"})
+            if(coupling.contains(key)) (void)coupling.number(key);
+        for(const char* key:{"continuity","velocity","momentum","pressureCorrection"})
+            if(convergence.contains(key)) (void)convergence.number(key);
         std::unique_ptr<rans::Model, void(*)(rans::Model*)> model(
             rans::createModel(problem, U, phi, effective, {rho, mu, model_name}, momentumControl.spatial), rans::destroy);
         require(model != nullptr, "expected turbulence model");
         time::HistoryGroup histories;
         model->registerTimeState(histories);
         auto time=time::makeStepper(problem);
-        const double relaxation = problem.read.solution().fraction("turbulence.relaxation", 0.7);
+        const double relaxation = problem.read.solution("turbulence").fraction("relaxation", 0.7);
         const std::vector<std::string> names = model_name == "SA"
             ? std::vector<std::string>{"nuTilda"}
             : model_name == "kOmega" ? std::vector<std::string>{"omega", "k"}

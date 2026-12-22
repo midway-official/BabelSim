@@ -26,7 +26,7 @@
 | `make test-workflow` | 新求解器工作流、Case 编程、时间序列、后处理 |
 | `make test-external` | 仓库外公开 include 编译/链接与负向 API 检查 |
 | `make test-backend` | 无 PETSc 的替换后端构建正式 CLI，并运行 Heat 工作流 |
-| `make test-descriptions` | 描述预检、初始化绑定、JSON/Markdown 和教程模板 |
+| `make test-case-templates` | 描述预检、初始化绑定、JSON/Markdown 和教程模板 |
 | `make test-rans` | RANS 方程、模型常数和执行 |
 | `make test-scalar-time` | 实际热/输运 Euler/BDF2 时间阶 |
 | `make test-simple-parallel` | SIMPLE 系列案例串并行一致性 |
@@ -37,7 +37,7 @@
 | `make validate-cavity` | 方腔参考验证 |
 | `make validate-poiseuille` | 通道解析参考验证 |
 
-`make test-full` 顺序执行 test、workflow、external、backend、descriptions、piso-coupling、rans、scalar-time、simple-parallel、mpi、mpi-poiseuille。`make validate` 组合 test 与方腔/通道物理验证入口。
+`make test-full` 顺序执行 test、workflow、external、backend、case-templates、piso-coupling、rans、scalar-time、simple-parallel、mpi、mpi-poiseuille。`make validate` 组合 test 与方腔/通道物理验证入口。
 
 生产测试与求解任务逐组顺序运行，避免不同组写同一个 case 的结果。构建可以用 -j，不应将多个共享结果目录的测试组并行执行。命令与覆盖以[Makefile](../../Makefile)和[tests](../../tests/)为准。
 

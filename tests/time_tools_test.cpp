@@ -199,10 +199,12 @@ struct CaseFixture {
         std::filesystem::copy("cases/heat", root, std::filesystem::copy_options::recursive);
         std::ofstream(root / "control.bs") << "startTime 0\nendTime 0.25\ndeltaT 0.1\n";
         std::ofstream(root / "numerics/methods.bs") << "time bdf2\n"
-            "equation.temperature.interpolation linear\n"
-            "equation.temperature.gradient greenGauss\n"
-            "equation.temperature.convection upwind\n"
-            "equation.temperature.diffusion orthogonal\n";
+            "equation temperature {\n"
+            "    interpolation linear\n"
+            "    gradient greenGauss\n"
+            "    convection upwind\n"
+            "    diffusion orthogonal\n"
+            "}\n";
     }
     ~CaseFixture() { std::filesystem::remove_all(root); }
 };

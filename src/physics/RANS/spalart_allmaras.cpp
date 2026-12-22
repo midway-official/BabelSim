@@ -1,12 +1,13 @@
 #include "api.h"
 #include "babelsim/equ.h"
-#include "description.h"
+#include "babelsim/application.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace babelsim::rans {
 namespace {
+const ModelRegistration registration("SA", "Spalart-Allmaras with supplied wall distance.");
 
 double vorticityMagnitude(const Tensor3& gradient) {
     double sum = 0.0;
@@ -26,32 +27,26 @@ public:
     SpalartAllmaras(Case& problem, VectorField& velocity, const ScalarField& flux,
                    ScalarField& effectiveViscosity, double density, double viscosity,
              const OperatorOptions& hostMomentumOptions)
-        : SpalartAllmaras(problem, velocity, flux, effectiveViscosity, density, viscosity, hostMomentumOptions,
-            problem.read.config(spalartAllmarasDescription())) {}
-
-    SpalartAllmaras(Case& problem, VectorField& velocity, const ScalarField& flux,
-                   ScalarField& effectiveViscosity, double density, double viscosity,
-                   const OperatorOptions& hostMomentumOptions, const ModuleParameters& parameters)
         : U(velocity), phi(flux), muEff(effectiveViscosity), rho(density), mu(viscosity),
           nuTilda(problem.load.scalarField("nuTilda")),
           wallDistance(problem.load.scalarField("wallDistance")),
           mut(problem.create.scalarField("mut", 0.0)),
-          relaxation(parameters.solution.number("turbulence.relaxation")),
-          residualTolerance(parameters.solution.number("convergence.turbulence")),
-          nuTildaMin(parameters.physics.number("saNuTildaMin")),
-          wallDistanceMin(parameters.physics.number("saWallDistanceMin")),
-          cb1(parameters.physics.number("saCb1")),
-          cb2(parameters.physics.number("saCb2")),
-          sigma(parameters.physics.number("saSigma")),
-          kappa(parameters.physics.number("saKappa")),
-          cw2(parameters.physics.number("saCw2")),
-          cw3(parameters.physics.number("saCw3")),
-          cv1(parameters.physics.number("saCv1")),
-          ct3(parameters.physics.number("saCt3")),
-          ct4(parameters.physics.number("saCt4")),
-          cw1(parameters.physics.number("saCw1")),
+          relaxation(problem.read.solution("turbulence").number("relaxation")),
+          residualTolerance(problem.read.solution("convergence").number("turbulence")),
+          nuTildaMin(problem.read.physics().number("saNuTildaMin")),
+          wallDistanceMin(problem.read.physics().number("saWallDistanceMin")),
+          cb1(problem.read.physics().number("saCb1")),
+          cb2(problem.read.physics().number("saCb2")),
+          sigma(problem.read.physics().number("saSigma")),
+          kappa(problem.read.physics().number("saKappa")),
+          cw2(problem.read.physics().number("saCw2")),
+          cw3(problem.read.physics().number("saCw3")),
+          cv1(problem.read.physics().number("saCv1")),
+          ct3(problem.read.physics().number("saCt3")),
+          ct4(problem.read.physics().number("saCt4")),
+          cw1(problem.read.physics().number("saCw1")),
           momentumOptions(hostMomentumOptions),
-          nuTildaControl(readEquationControl(problem, spalartAllmarasDescription().equation("nuTildaTransport"), nuTilda)),
+          nuTildaEquation(problem.equation("nuTildaTransport", nuTilda, {"convection", "diffusion"})),
           nuTildaHistory(time::history(nuTilda))
     {
         mut.useCalculatedBoundary();
@@ -107,17 +102,17 @@ public:
             * nuTilda * inverseDistanceSquared;
         const auto netReactionRate = productionRate - destructionRate;
         const auto implicitDestruction = rho * math::max(-netReactionRate, 0.0);
-        const auto gradNuTilda = math::grad(nuTilda, nuTildaControl.spatial);
+        const auto gradNuTilda = math::grad(nuTilda, nuTildaEquation.options());
         const auto gradientSource = (rho * cb2 / sigma) * math::dot(gradNuTilda, gradNuTilda);
         const auto explicitSource = rho * math::max(netReactionRate, 0.0) * nuTilda
             + gradientSource;
         const auto diffusivity = (mu + rho * nuTilda) / sigma;
 
         // rho D(nuTilda)/Dt - div(diffusivity grad(nuTilda)) + sink = source.
-        auto nuTildaEquation = equ::createEquation(nuTilda, nuTildaControl);
+        nuTildaEquation.reset();
         equ::ddt(nuTildaEquation, rho, nuTildaHistory);
-        equ::div(nuTildaEquation, phi, rho, "convection");
-        equ::laplacian(nuTildaEquation, diffusivity, -1, "diffusion");
+        nuTildaEquation.convection(phi, rho);
+        nuTildaEquation.diffusion(diffusivity);
         equ::reaction(nuTildaEquation, implicitDestruction);
         equ::source(nuTildaEquation, explicitSource);
         const double transportResidual = diagnostics::relativeResidual(nuTildaEquation, nuTilda);
@@ -160,7 +155,7 @@ private:
     const double relaxation, residualTolerance, nuTildaMin, wallDistanceMin;
     const double cb1, cb2, sigma, kappa, cw2, cw3, cv1, ct3, ct4, cw1;
     const OperatorOptions momentumOptions;
-    const EquationControl nuTildaControl;
+    equ::Equation<double> nuTildaEquation;
     time::History<double> nuTildaHistory;
 };
 

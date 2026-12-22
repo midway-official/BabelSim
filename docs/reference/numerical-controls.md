@@ -19,7 +19,7 @@ equation transport {
 }
 ```
 
-equation.<name> 是方程基础设置。term 可以对单项覆盖：
+`equation <name>` 是方程基础设置。`term <name>` 可以对单项覆盖：
 
 ```text
 equation momentum {
@@ -33,7 +33,7 @@ equation momentum {
 }
 ```
 
-最终优先级为基础设置、term 覆盖、代码显式覆盖。-show-config 显示每项的最终值和来源。需要科研算例完全显式配置时，在文件中加入 strict true。strict 只要求方程实际使用的项填写相关选项。
+最终优先级为基础设置、`term` 覆盖、代码显式覆盖。`-show-config` 显示每项的最终值和来源。需要科研算例完全显式配置时，在文件中加入 `strict true`。`strict` 只要求方程实际使用的项填写相关选项。
 
 time 支持 euler 和 bdf2 的瞬态求解器。Heat 和 Transport 不支持 steady。
 
@@ -69,7 +69,7 @@ linearSolver momentum {
 
 ## 数学 DSL
 
-默认调用可以直接执行：
+math 操作可以直接使用公开默认离散格式：
 
 ```cpp
 auto gradP = math::grad(p);

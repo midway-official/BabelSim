@@ -39,8 +39,8 @@
 | 重复 halo 交换 | [halo_exchange.cpp](../../src/parallel/halo_exchange.cpp) | 已建计划、缓冲复用、begin/finish 对应关系 |
 | 线性求解性能 | [petsc_linear_system.cpp](../../src/backend/petsc_linear_system.cpp) | 当前矩阵与复用 PC 分离；真实残差决定接受 |
 | 数值配置解析 | [numerics_reader.cpp](../../src/io/numerics_reader.cpp)、[equation_control_reader.cpp](../../src/io/equation_control_reader.cpp)、[config.cpp](../../src/io/config.cpp) | 完整校验、清晰错误位置、命名选项优先级 |
-| 模块声明与校验 | [model_description.cpp](../../src/io/model_description.cpp) | 注册、类型/范围/关系校验及参数读取 |
-| 模块描述输出与教程生成 | [model_description_output.cpp](../../src/io/model_description_output.cpp)、[case_template.cpp](../../src/io/case_template.cpp) | Markdown/JSON 和配置模板使用同一声明；失败时只回收本次新建的教程目录 |
+| 配置与初始化校验 | config.cpp、case_validation.cpp | 读取实际使用的键，检查字段、方程、边界和未消费设置 |
+| 算例模板与发现 | case_template.cpp、catalog.cpp | 普通文本模板、求解器注册和命令行发现 |
 | 时钟与物理时间步接受/回滚 | [time_step.cpp](../../src/runtime/time_step.cpp) | 时间推进、历史快照和待决步状态一致，Case 接收明确的时间值 |
 | 结果读写 | [case_output.cpp](../../src/io/case_output.cpp)、[result_reader.cpp](../../src/io/result_reader.cpp)、[parallel_writer.cpp](../../src/io/parallel_writer.cpp)、[postprocess.cpp](../../src/io/postprocess.cpp) | 全局 ID、分区元数据、owned 输出 |
 | 性能聚合和报告 | [performance.cpp](../../src/runtime/performance.cpp)、[performance_writer.cpp](../../src/io/performance_writer.cpp)、[performance_fields.h](../../src/internal/performance_fields.h) | Runtime 聚合纯数据，IO 渲染，计数字段共用一份成员表 |
@@ -78,15 +78,13 @@
 
 ## 初始化和校验的阅读顺序
 
-`Case::finalizeInitialization()` 先调用 `validateModules()`，随后检查配置是否全部消费，最后关闭声明阶段。
-模块校验依次检查实际场的类型/位置及边界能力、初始化来源、方程未知量和离散项绑定。
+`Case::finalizeInitialization()` 依次检查实际场的类型/位置及边界能力、初始化来源、方程未知量、离散项绑定和配置消费状态，最后关闭声明阶段。
 这些步骤位于 [case_validation.cpp](../../src/runtime/case_validation.cpp)。
 每个 `FieldRecord` 拥有一个类型明确的场指针，并保存字段名、`FieldSource::File/Program`、输出选择与修正源。
 单个注册表维护所有权与元数据，扩容时场对象地址稳定。
 
-应用的 `prepareSolver` 将预检解析结果保存在 Case 中，同一描述的首次 `read.parameters` 直接取得该结果。
-独立参数读取保留解析和兼容性校验。配置消费校验、字段声明关闭与失败后重试由 Runtime 管理，
-格式解析和字段文件预检由 IO 实现。
+应用直接调用注册求解器的 `main.cpp`。求解器读取的参数、创建的场和方程会登记在当前 Case 中，
+初始化校验、配置消费校验、字段声明关闭与失败后重试由 Runtime 管理，格式解析和字段文件预检由 IO 实现。
 
 `Mesh::validate()` 按存储长度、单元连接、面连接、单元闭合、patch 分配、owned 映射的顺序检查。
 前面的长度/编号检查通过后，后面的几何检查才能安全访问数组。每一步是普通函数，
@@ -142,7 +140,7 @@ find src -path src/physics -prune -o \( -name '*.cpp' -o -name '*.h' \) -print0 
 
 先执行 `make test-architecture`，再按[验证指南](verification.md)选择测试。
 跨离散/MPI/后端的修改至少覆盖单元测试、`test-mpi`、`petsc-check` 和相关模型工作流。
-`test-full` 包含 `test-backend`、`test-descriptions` 和 `test-piso-coupling`，并按组顺序执行完整矩阵。
+`test-full` 包含 `test-backend`、`test-case-templates` 和 `test-piso-coupling`，并按组顺序执行完整矩阵。
 
 性能对照保留修改前后程序，使用相同编译参数、输入、rank 绑定和数值设置，交替重复运行。
 同时比对最终场、接受步数、线性迭代与真实残差。编译通过、数值测试通过、性能通过分别记录。

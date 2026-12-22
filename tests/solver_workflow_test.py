@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
     path = required / "numerics/solution.bs"
     for count in (1, 2):
         for bad, reason in (("linearSolver temperature { relativeTol 1e-8 }", "missing linearSolver temperature method"),
-                            ("equation.temperature.kspType bcgs", "missing linearSolver temperature method")):
+                            ("equation.temperature.kspType bcgs", "dotted names are unsupported")):
             path.write_text(bad + "\n")
             error = run("mpirun", "-np", count, SOLVER, "-case", required, "-check", success=False)
             assert reason in error.stderr, error.stderr
@@ -154,25 +154,33 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
     (coupled / "physics/thermal.bs").write_text("diffusivity 0.1\ncoupling 1\n")
     (coupled / "numerics/methods.bs").write_text(
         "time euler\n"
-        "equation.temperature.interpolation corrected\n"
-        "equation.temperature.gradient leastSquares\n"
-        "equation.temperature.convection upwind\n"
-        "equation.temperature.diffusion orthogonal\n"
-        "equation.concentration.interpolation corrected\n"
-        "equation.concentration.gradient leastSquares\n"
-        "equation.concentration.convection upwind\n"
-        "equation.concentration.diffusion orthogonal\n")
+        "equation temperature {\n"
+        "    interpolation corrected\n"
+        "    gradient leastSquares\n"
+        "    convection upwind\n"
+        "    diffusion orthogonal\n"
+        "}\n"
+        "equation concentration {\n"
+        "    interpolation corrected\n"
+        "    gradient leastSquares\n"
+        "    convection upwind\n"
+        "    diffusion orthogonal\n"
+        "}\n")
     (coupled / "numerics/solution.bs").write_text(
-        "linearSolver.temperature.method bicgstab\n"
-        "linearSolver.temperature.preconditioner blockJacobi\n"
-        "linearSolver.temperature.absoluteTol 1e-14\n"
-        "linearSolver.temperature.relativeTol 1e-12\n"
-        "linearSolver.temperature.maxIterations 1000\n"
-        "linearSolver.concentration.method bicgstab\n"
-        "linearSolver.concentration.preconditioner blockJacobi\n"
-        "linearSolver.concentration.absoluteTol 1e-14\n"
-        "linearSolver.concentration.relativeTol 1e-12\n"
-        "linearSolver.concentration.maxIterations 1000\n"
+        "linearSolver temperature {\n"
+        "    method bicgstab\n"
+        "    preconditioner blockJacobi\n"
+        "    absoluteTol 1e-14\n"
+        "    relativeTol 1e-12\n"
+        "    maxIterations 1000\n"
+        "}\n"
+        "linearSolver concentration {\n"
+        "    method bicgstab\n"
+        "    preconditioner blockJacobi\n"
+        "    absoluteTol 1e-14\n"
+        "    relativeTol 1e-12\n"
+        "    maxIterations 1000\n"
+        "}\n"
         "couplingIterations 100\ncouplingTolerance 1e-12\n")
     field = (coupled / "fields/initial/T.field").read_text()
     field = field.replace("type fixedValue value (1)", "type zeroGradient")
@@ -245,12 +253,14 @@ with tempfile.TemporaryDirectory(prefix="babelsim-workflow-") as temporary:
     schemes = clone_case(base, "schemes", "heat")
     path = schemes / "numerics/methods.bs"
     defaults = "time euler\n"
-    overrides = ("equation.temperature.interpolation corrected\n", "equation.temperature.gradient leastSquares\n",
-                 "equation.temperature.convection central\n", "equation.temperature.diffusion corrected\n")
-    path.write_text(defaults + "".join(overrides))
+    overrides = ("interpolation corrected", "gradient leastSquares",
+                 "convection central", "diffusion corrected")
+    path.write_text(defaults + "equation temperature {\n" +
+                    "".join(f"    {entry}\n" for entry in overrides) + "}\n")
     run("mpirun", "-np", 2, SOLVER, "-case", schemes)
     for override in overrides:
-        path.write_text(defaults + override + override)
+        path.write_text(defaults + "equation temperature {\n" +
+                        f"    {override}\n    {override}\n" + "}\n")
         error = run("mpirun", "-np", 2, SOLVER, "-case", schemes, success=False)
         assert "duplicate numerical option" in error.stderr
 

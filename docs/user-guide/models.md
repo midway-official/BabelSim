@@ -23,7 +23,7 @@ conductivity 0.1
 source 0
 ```
 
-求解 `rho * cp * dT/dt - div(k * grad(T)) = Q`。密度和热容为正，导热率可为零，源项可正可负。`T` 的固定值和固定梯度分别控制边界温度和温度法向导数。使用 `equation.temperature` 设置温度方程。
+求解 `rho * cp * dT/dt - div(k * grad(T)) = Q`。密度和热容为正，导热率可为零，源项可正可负。`T` 的固定值和固定梯度分别控制边界温度和温度法向导数。使用下面的 `equation temperature` 块设置温度方程的离散格式。
 
 ## 给定流场的标量输运
 
@@ -33,7 +33,7 @@ diffusivity 0.01
 source 0
 ```
 
-求解 `storage * dC/dt + div(U * C) - div(diffusivity * grad(C)) = source`。`U.field` 是给定流场，求解器不会同时求解动量与压力；对流项不会自动再乘 `storage`。使用 `equation.transport` 设置浓度方程。需要双向耦合或温度反馈时，应使用相应的自定义求解器。
+求解 `storage * dC/dt + div(U * C) - div(diffusivity * grad(C)) = source`。`U.field` 是给定流场，求解器不会同时求解动量与压力；对流项不会自动再乘 `storage`。使用 `equation transport` 块设置浓度方程。需要双向耦合或温度反馈时，应使用相应的自定义求解器。
 
 ## 不可压缩流动
 
@@ -45,7 +45,7 @@ turbulenceModel none
 
 密度与动力黏度为正。动量方程包含惯性、对流、压力梯度和黏性扩散，压力校正用于控制离散质量不平衡。`simple` 使用稳态外层迭代；`transientSimple` 在每个时间步内完成耦合迭代；`piso` 按预测与多次压力校正推进。
 
-流动方程使用 `equation.momentum` 与 `equation.pressureCorrection`。虽然配置名相同，SIMPLE 的校正未知量与 PISO 的压力求解过程并不完全相同，不应直接依据名字推断算法。
+流动方程使用 `equation momentum` 与 `equation pressureCorrection` 块。虽然配置名相同，SIMPLE 的校正未知量与 PISO 的压力求解过程并不完全相同，不应直接依据名字推断算法。
 
 稳态 SIMPLE 的 `velocityRelaxation`、`pressureRelaxation` 调整外层更新；瞬态 SIMPLE 的压力松弛还影响该算法的速度/通量校正。PISO 的 `velocityRelaxation` 作用于动量预测方程，取 1 时关闭这种松弛。
 
@@ -71,7 +71,7 @@ dynamicViscosity 0.01
 turbulenceModel kOmega
 ```
 
-同时提供 `k.field`、`omega.field`，并配置 `equation.kTransport` 和 `equation.omegaTransport`。系数、下限和黏度比限制见[物理参数参考](../reference/physical-models.md)。当前模型不会根据入口速度自动推算湍流初值，也不提供通用壁面函数配置。
+同时提供 `k.field`、`omega.field`，并配置 `equation kTransport` 和 `equation omegaTransport` 块。系数、下限和黏度比限制见[物理参数参考](../reference/physical-models.md)。当前模型不会根据入口速度自动推算湍流初值，也不提供通用壁面函数配置。
 
 ## 选择建议
 

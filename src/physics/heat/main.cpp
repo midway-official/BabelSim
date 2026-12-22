@@ -1,7 +1,6 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "description.h"
 #include "babelsim/time_discretization.h"
 #include "babelsim/solver.h"
 #include "babelsim/monitor.h"
@@ -9,16 +8,14 @@
 namespace babelsim {
 SolverResult runHeat(Case& problem) {
     const monitor::Reporter reporter("heat");
-    const auto& spec = physics::heat::description();
-    const auto config = problem.read.config(spec);
-    const auto method = problem.read.methods().time;
-    const auto& physics = config.physics;
+    const auto method = problem.read.timeMethod({TimeMethod::Euler, TimeMethod::BDF2});
+    const auto& physics = problem.read.physics();
     const double capacity = physics.number("density") * physics.number("heatCapacity");
     const double conductivity = physics.number("conductivity");
     const double source = physics.number("source");
 
     auto& T = problem.load.scalarField("T");
-    auto temperature = problem.equation("temperature", T);
+    auto temperature = problem.equation("temperature", T, {"diffusion"});
     auto time = problem.timeStepper();
     auto& T_old = time.history(T);
     problem.output.metric("T",0);
@@ -41,5 +38,5 @@ SolverResult runHeat(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration heat(physics::heat::description(), runHeat);
+const SolverRegistration heat("heat", runHeat, "Transient heat conduction.");
 }

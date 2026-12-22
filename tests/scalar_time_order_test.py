@@ -59,12 +59,24 @@ def fixture(kind, steps, shortened):
         "methods methods.bs\nsolution solution.bs\ncontrol control.bs\noutput output.bs\nghostLayers 3\n")
     (target/"physics.bs").write_text("density 1\nheatCapacity 1\nconductivity 1\nsource 0\n" if heat
         else "storage 1\ndiffusivity 0\nsource 0\n")
-    (target/"methods.bs").write_text("time bdf2\n" + "\n".join(f"equation.{equation}.{key} {value}" for key,value in
-        (("interpolation","corrected"),("gradient","leastSquares"),
-         ("convection","upwind" if heat else "linearUpwind"),("diffusion","corrected" if heat else "orthogonal")))+"\n")
-    (target/"solution.bs").write_text("\n".join(f"linearSolver.{equation}.{key} {value}" for key,value in
-        (("method","bicgstab"),("preconditioner","blockJacobi"),("absoluteTol","1e-14"),
-         ("relativeTol","1e-13"),("maxIterations","2000")))+"\n")
+    methods = (
+        "time bdf2\n"
+        f"equation {equation} {{\n"
+        "    interpolation corrected\n"
+        "    gradient leastSquares\n"
+        f"    convection {'upwind' if heat else 'linearUpwind'}\n"
+        f"    diffusion {'corrected' if heat else 'orthogonal'}\n"
+        "}\n")
+    (target/"methods.bs").write_text(methods)
+    solution = (
+        f"linearSolver {equation} {{\n"
+        "    method bicgstab\n"
+        "    preconditioner blockJacobi\n"
+        "    absoluteTol 1e-14\n"
+        "    relativeTol 1e-13\n"
+        "    maxIterations 2000\n"
+        "}\n")
+    (target/"solution.bs").write_text(solution)
     dt = 0.2/(steps+(0.5 if shortened else 0))
     (target/"control.bs").write_text(f"startTime 0\nendTime 0.2\ndeltaT {dt:.17g}\n")
     (target/"output.bs").write_text("directory results\nrun final\nwriteInterval 100000\n")

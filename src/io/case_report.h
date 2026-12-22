@@ -8,9 +8,8 @@ struct CaseReport {
     int faces = 0;
     std::vector<FieldOutputInfo> fields;
     std::vector<std::string> output;
-    std::map<std::string,std::string> resolved;
+    std::map<std::string,std::string> sources;
     std::map<std::string,std::string> boundaries;
-    std::map<std::string, std::pair<ModuleDescription, ModuleParameters>> modules;
     std::map<std::string, std::pair<std::string, EquationControl>> equations;
 };
 void writeCaseReport(const Case&, const CaseReport&, const OutputPaths&, bool detailed);

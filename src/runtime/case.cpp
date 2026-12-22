@@ -1,7 +1,6 @@
 #include "case_state.h"
 #include "babelsim/numerics_io.h"
 #include "io/distributed_mesh_reader.h"
-#include "io/module_description_support.h"
 
 #include <chrono>
 
@@ -12,7 +11,7 @@ RuntimeControl runtimeControl(const CaseDefinition& definition, const Methods& m
     result.methods = methods;
     result.time = readTimeControlFile(definition.control_file);
     if (restart.frame) result.time.start_time=restart.frame->time();
-    if (restart.step && restart.method!=detail::module_description::timeName(methods.time))
+    if (restart.step && restart.method!=timeMethodName(methods.time))
         throw std::invalid_argument("checkpoint requires the original time method");
     result.validate();
     return result;
@@ -71,6 +70,18 @@ const Parameters& Case::Read::physics() const {
 }
 const Parameters& Case::Read::solution() const {
     return owner_.m_implementation->solution;
+}
+TimeMethod Case::Read::timeMethod(std::initializer_list<TimeMethod> supported) const {
+    const auto selected = methods().time;
+    if (std::find(supported.begin(), supported.end(), selected) == supported.end()) {
+        std::string choices;
+        for (auto method : supported)
+            choices += std::string(" ") + timeMethodName(method);
+        throw std::invalid_argument(owner_.definition().methods_file.string() + ": " +
+            owner_.solver() + " does not support time " + timeMethodName(selected) +
+            " (supported:" + choices + ")");
+    }
+    return selected;
 }
 const Methods& Case::Read::methods() const {
     return owner_.m_implementation->run_time.methods();

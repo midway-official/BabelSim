@@ -8,6 +8,7 @@ convergence {
     continuity 1e-7
     velocity 1e-6
     pressureCorrection 1e-6
+    momentum 1e-6
 }
 
 linearSolver momentum {

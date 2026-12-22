@@ -1,12 +1,10 @@
 #include "case_report.h"
-#include "module_description_support.h"
 #include <iostream>
 #include <iomanip>
 #include <sstream>
 
 namespace babelsim::io {
 namespace {
-using namespace detail::module_description;
 using Path = std::filesystem::path;
 std::string origin(const Path& path, size_t line) {
     return line ? path.string() + ":" + std::to_string(line) : "default";
@@ -136,25 +134,15 @@ struct Report {
         emit("amgCoarseSize",c.amg_coarse_size);
         emit("amgSmoothingSteps",c.amg_smoothing_steps);
     }
-    void parameters(const CaseReport& report) {
-        for (const auto& [module, data] : report.modules) {
-            out << "\nParameters " << module << '\n';
-            for (const auto& spec : data.first.parameters) {
-                const auto& input = spec.dictionary == ParameterDictionary::Physics ?
-                    problem.read.physics() : problem.read.solution();
-                const auto& parsed = valuesFor(data.second,spec.dictionary);
-                auto source = origin(input.sourcePath(),input.inspect(spec.name).line);
-                if (source == "default" && spec.default_factory)
-                    source += " from " + spec.default_explanation;
-                setting(std::string(dictionaryName(spec.dictionary))+"."+spec.name,
-                        parsed.contains(spec.name) ? valueText(parsed.value(spec.name)) :
-                        report.resolved.count(std::string(dictionaryName(spec.dictionary))+"."+spec.name)
-                            ? report.resolved.at(std::string(dictionaryName(spec.dictionary))+"."+spec.name) : "unset",source);
-            }
-        }
-        if (report.modules.empty()) {
-            inputs(def.physics_file);
-            inputs(def.solution_file);
+    void parameters(const std::string& group, const Parameters& input) {
+        for (const auto& line : input.entries()) {
+            const auto& key = line.tokens.front();
+            if (group == "solution" && key.rfind("linearSolver.", 0) == 0) continue;
+            if (!input.inspect(key).consumed) continue;
+            std::string value;
+            for (std::size_t i = 1; i < line.tokens.size(); ++i)
+                value += (i == 1 ? "" : " ") + line.tokens[i];
+            setting(group + "." + key, value, origin(input.sourcePath(), line.number));
         }
     }
 };
@@ -167,10 +155,13 @@ void writeCaseReport(const Case& c, const CaseReport& report, const OutputPaths&
     r.out << "BabelSim Case Check\nSolver " << c.solver()
           << "\nMesh  cells=" << c.mesh().globalCellCount() << " faces=" << report.faces
           << " patches=" << c.mesh().patchCount() << "\nFields\n";
-    for (const auto& field : report.fields)
+    for (const auto& field : report.fields) {
         r.out << "  " << field.name << ' ' << field.type
-              << (field.location == FieldLocation::Cell ? " cell" : " face") << " OK\n";
-    r.out << "Time  " << detail::module_description::timeName(methods.time)
+              << (field.location == FieldLocation::Cell ? " cell" : " face") << " OK";
+        if (detailed) r.out << "  [" << report.sources.at(field.name) << "]";
+        r.out << '\n';
+    }
+    r.out << "Time  " << timeMethodName(methods.time)
           << " start=" << clock.start_time << " end=" << clock.end_time << " dt=" << clock.delta_t << '\n';
     if (detailed) {
         r.paths();
@@ -180,8 +171,9 @@ void writeCaseReport(const Case& c, const CaseReport& report, const OutputPaths&
         r.out << "\nControl\n";
         r.inputs(r.def.control_file);
         if (c.restarting()) r.setting("startTime",clock.start_time,"restart overrides control.bs");
-        r.parameters(report);
-        for (const auto& [key,value]:report.resolved) r.setting(key,value,"solver-derived");
+        r.out << "\nParameters\n";
+        r.parameters("physics", c.read.physics());
+        r.parameters("solution", c.read.solution());
         r.out << "\nMethods\n";
         for (const auto& line : readConfigLines(r.def.methods_file))
             if (line.tokens[0] == "time" || line.tokens[0] == "strict")
@@ -193,6 +185,9 @@ void writeCaseReport(const Case& c, const CaseReport& report, const OutputPaths&
     for (const auto& [key, data] : report.equations) {
         r.out << "  " << key << " unknown=" << data.first << " OK\n";
         if (detailed) {
+            r.out << "  terms";
+            for (const auto& term : data.second.terms) r.out << ' ' << term.first;
+            r.out << '\n';
             r.spatial("equation."+key,"",data.second.spatial);
             for (const auto& [term,opts] : data.second.terms)
                 if (methods.named.count("equation."+key+".term."+term))

@@ -1,5 +1,5 @@
 #include "case_state.h"
-#include "internal/mesh_access.h"
+#include "internal/field_access.h"
 
 #include <type_traits>
 
@@ -23,86 +23,20 @@ const char* boundaryTypeName(BoundaryType type) {
 
 } // namespace
 
-void Case::Implementation::validateEquationBindings(const ModuleDescription& module,
-                                                    const std::string& unknown_name,
-                                                    const void* unknown) const {
-    for (const auto& equation : module.equations) {
-        if (equation.unknown != unknown_name)
-            continue;
-        const auto found = equation_bindings.find(equation.name);
-        if (found == equation_bindings.end())
-            throw std::logic_error("module " + module.name +
-                                   ": equation is not bound: " + equation.name);
-        if (found->second.field != unknown)
-            throw std::invalid_argument("module " + module.name +
-                                        ": equation unknown differs: " + equation.name);
-        for (const auto& term : equation.terms) {
-            if (!listed(found->second.terms, term))
-                throw std::invalid_argument("module " + module.name +
-                                            ": equation term is not bound: " + equation.name + "." +
-                                            term);
-        }
-    }
-}
-
-void Case::Implementation::validateModules() {
-    for (const auto& item : modules) {
-        const auto& module = item.second;
-        for (const auto& described : module.fields) {
-            const auto* record = find(described.name);
-            if (!record)
-                throw std::logic_error("module " + module.name +
-                                       ": required field is not declared: " + described.name);
-            std::visit(
-                [&](const auto& field) {
-                    using F = std::decay_t<decltype(*field)>;
-                    constexpr auto type =
-                        std::is_same_v<F, ScalarField>   ? DescribedFieldType::Scalar
-                        : std::is_same_v<F, VectorField> ? DescribedFieldType::Vector
-                                                         : DescribedFieldType::Tensor;
-                    const bool cell = field->location() == FieldLocation::Cell;
-                    if (type != described.type ||
-                        cell != (described.location == DescribedFieldLocation::Cell))
-                        throw std::invalid_argument(
-                            "module " + module.name +
-                            ": field type/location differs: " + described.name);
-                    field->validateStorage();
-                    const auto& boundaries=described.boundary_types.empty()?module.boundary_types:described.boundary_types;
-                    if (cell && !field->calculatedBoundary() &&
-                        described.initialization != FieldInitialization::CorrectionField)
-                        for (Index patch = 0; patch < mesh.patchCount(); ++patch)
-                            if (!boundaries.empty() &&
-                                !listed(boundaries,
-                                        boundaryTypeName(field->boundary(patch).type)))
-                                throw std::invalid_argument("module " + module.name +
-                                                            ": unsupported boundary for " +
-                                                            described.name);
-                    const bool loaded = record->source == FieldSource::File;
-                    if ((described.initialization == FieldInitialization::File && !loaded) ||
-                        (described.initialization != FieldInitialization::File &&
-                         described.initialization != FieldInitialization::Provided && loaded))
-                        throw std::invalid_argument(
-                            "module " + module.name +
-                            ": field initialization source differs: " + described.name);
-                    if (described.initialization == FieldInitialization::CorrectionField &&
-                        record->correction_source != described.source_field)
-                        throw std::invalid_argument("module " + module.name +
-                                                    ": use create.correctionField for " +
-                                                    described.name);
-                    validateEquationBindings(module, described.name, field.get());
-                },
-                record->value);
-        }
-    }
-}
-
 bool Case::checking() const { return m_implementation->checking; }
 
 void Case::finalizeInitialization() {
     auto& state = *m_implementation;
     if (state.started)
         return;
-    state.validateModules();
+    for (const auto& record : state.fields) {
+        std::visit([&](const auto& field) {
+            field->validateStorage();
+            if (field->needsBoundaryFlux() && !detail::FieldAccess::hasBoundaryFlux(*field))
+                throw std::invalid_argument(record.name +
+                    ": inletOutlet requires a boundary flux context before initialization ends");
+        }, record.value);
+    }
     state.validateOutputFields();
     state.restoreState();
     read.physics().requireAllUsed();
@@ -118,6 +52,9 @@ void Case::finalizeInitialization() {
                     auto type = std::is_same_v<F, ScalarField> ? "scalar" :
                                std::is_same_v<F, VectorField> ? "vector" : "tensor";
                     report.fields.push_back({record.name, type, record.location()});
+                    report.sources[record.name] = record.source == Implementation::FieldSource::File
+                        ? (definition().fields_directory / (record.name + ".field")).string()
+                        : record.correction_source.empty() ? "created" : "correction of " + record.correction_source;
                     if (record.output) report.output.push_back(record.name);
                     if (record.source==Implementation::FieldSource::File) {
                         for (Index patch=0;patch<mesh().patchCount();++patch)

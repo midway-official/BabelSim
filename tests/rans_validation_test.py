@@ -26,6 +26,44 @@ SOLVER = args.solver.resolve()
 EQUATIONS = args.equations.resolve()
 
 
+def block(header, entries):
+    body = "".join(f"    {key} {value}\n" for key, value in entries)
+    return f"{header} {{\n{body}}}\n"
+
+
+def set_block_value(path, header, key, value):
+    text = path.read_text()
+    pattern = re.compile(rf"(?ms)^({re.escape(header)}\s*\{{\n)(.*?)(^\}})")
+    match = pattern.search(text)
+    if match is None:
+        text += ("\n" if text and not text.endswith("\n") else "") + block(header, [(key, value)])
+    else:
+        body = match.group(2)
+        setting = re.compile(rf"(?m)^(\s*{re.escape(key)}\s+).*$")
+        if setting.search(body):
+            body = setting.sub(lambda found: found.group(1) + str(value), body, count=1)
+        else:
+            body += f"    {key} {value}\n"
+        text = text[:match.start()] + match.group(1) + body + match.group(3) + text[match.end():]
+    path.write_text(text)
+
+
+def remove_block_values(path, header, keys):
+    text = path.read_text()
+    pattern = re.compile(rf"(?ms)^({re.escape(header)}\s*\{{\n)(.*?)(^\}})")
+    match = pattern.search(text)
+    if match is None:
+        return
+    body = "\n".join(
+        line for line in match.group(2).splitlines()
+        if not line.strip() or line.strip().split(maxsplit=1)[0] not in keys
+    )
+    if body:
+        body += "\n"
+    path.write_text(text[:match.start()] + match.group(1) + body +
+                    match.group(3) + text[match.end():])
+
+
 def run(case, ranks, label, expected=0, executable="babelsim-solve"):
     binary = EQUATIONS if executable == "rans_equations_test" else SOLVER
     command = ["mpirun", "-np", str(ranks), str(binary)]
@@ -61,35 +99,49 @@ def case(label, model, method="euler", dt=0.01, end=0.1, fixed=False, clipping=F
         equation_names.extend(["kTransport", "omegaTransport"])
     elif model == "kEpsilon":
         equation_names.extend(["kTransport", "epsilonTransport"])
-    methods = [f"time {method}"]
+    methods = [f"time {method}\n"]
     for name in equation_names:
-        methods.extend([
-            f"equation.{name}.interpolation linear",
-            f"equation.{name}.gradient leastSquares",
-            f"equation.{name}.convection upwind",
-            f"equation.{name}.diffusion orthogonal",
-        ])
-    (target / "numerics/methods.bs").write_text("\n".join(methods) + "\n")
+        methods.append(block(f"equation {name}", [
+            ("interpolation", "linear"), ("gradient", "leastSquares"),
+            ("convection", "upwind"), ("diffusion", "orthogonal")]))
+    (target / "numerics/methods.bs").write_text("\n".join(methods))
     (target / "control.bs").write_text(f"startTime 0\nendTime {end}\ndeltaT {dt}\n")
     (target / "output.bs").write_text("directory results\nrun final\nwriteInterval 100000\n")
-    solution_lines = []
+    solution = ""
     for name in equation_names:
-        solution_lines.extend([
-            f"linearSolver.{name}.method bicgstab",
-            f"linearSolver.{name}.preconditioner blockJacobi",
-            f"linearSolver.{name}.absoluteTol 1e-14",
-            f"linearSolver.{name}.relativeTol 1e-12",
-            f"linearSolver.{name}.maxIterations 2000",
-        ])
-    solution = (
-        "\n".join(solution_lines) + "\n"
-        f"coupling.maxIterations {40 if clipping else 3000}\n"
-        "convergence.velocity 1e-9\nconvergence.continuity 1e-9\n"
-        "convergence.pressureCorrection 1e-9\nconvergence.momentum 1e-9\n")
-    if model != "none": solution += "turbulence.relaxation 0.7\nconvergence.turbulence 1e-10\n"
+        solution += block(f"linearSolver {name}", [
+            ("method", "bicgstab"), ("preconditioner", "blockJacobi"),
+            ("absoluteTol", "1e-14"), ("relativeTol", "1e-12"),
+            ("maxIterations", 2000)])
+    solution = block("coupling", [
+        ("maxIterations", 40 if clipping else 3000),
+        ("velocityRelaxation", 0.7),
+        ("pressureRelaxation", 0.3),
+    ]) + solution
+    convergence = [("velocity", "1e-9"), ("continuity", "1e-9"),
+                   ("pressureCorrection", "1e-9"), ("momentum", "1e-9")]
+    if model != "none": convergence.append(("turbulence", "1e-10"))
+    solution += block("convergence", convergence)
+    if model != "none": solution += block("turbulence", [("relaxation", "0.7")])
     (target / "numerics/solution.bs").write_text(solution)
     physics = f"density 1\ndynamicViscosity 0.01\nturbulenceModel {model}\n"
-    if clipping: physics += "kMin 1\nepsilonMin 1\n"
+    if model == "SA":
+        physics += (
+            "saNuTildaMin 1e-14\nsaWallDistanceMin 1e-12\n"
+            "saCb1 0.1355\nsaCb2 0.622\nsaSigma 0.6666666666666666\n"
+            "saKappa 0.41\nsaCw2 0.3\nsaCw3 2\nsaCv1 7.1\n"
+            "saCt3 1.2\nsaCt4 0.5\nsaCw1 3.2390678167757287\n")
+    elif model == "kOmega":
+        physics += (
+            "kMin 1e-12\nomegaMin 1e-12\nmaxTurbulentViscosityRatio 1e5\n"
+            "kOmegaBetaStar 0.09\nkOmegaBeta 0.075\nkOmegaGamma 0.5555555555555556\n"
+            "kOmegaSigmaK 0.5\nkOmegaSigmaOmega 0.5\n")
+    elif model == "kEpsilon":
+        minimum = "1" if clipping else "1e-12"
+        physics += (
+            f"kMin {minimum}\nepsilonMin {minimum}\nkEpsilonCmu 0.09\n"
+            "kEpsilonC1 1.44\nkEpsilonC2 1.92\nkEpsilonSigmaK 1\n"
+            "kEpsilonSigmaEpsilon 1.3\n")
     (target / "physics/thermal.bs").write_text(physics)
     for name, kind, value in [("U","vector","0 0 0"),("p","scalar","1"),
         ("k","scalar","1"),("omega","scalar","1"),("epsilon","scalar","1"),
@@ -142,7 +194,14 @@ def use_piso(fixture):
     path = fixture / "case.bs"
     path.write_text(path.read_text().replace("solver transientSimple", "solver piso"))
     path = fixture / "numerics/solution.bs"
-    path.write_text(re.sub(r"(?m)^coupling.maxIterations \d+$", "coupling.maxIterations 1", path.read_text()))
+    set_block_value(path, "coupling", "maxIterations", 1)
+    set_block_value(path, "coupling", "nCorrectors", 1)
+    set_block_value(path, "coupling", "initializePotentialFlow", "false")
+    set_block_value(path, "coupling", "consistentPressureCorrection", "false")
+    set_block_value(path, "turbulence", "coupling", "iterated")
+    set_block_value(path, "turbulence", "correctors", 3000)
+    remove_block_values(path, "coupling", {"pressureRelaxation"})
+    remove_block_values(path, "convergence", {"velocity", "momentum", "pressureCorrection"})
 
 
 summary = {"evidence": str(BASE), "decay": [], "steady": []}
@@ -203,7 +262,6 @@ for ranks in (1,2,4):
 
 use_piso(fixture)
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text() + "turbulence.maxIterations 3\n")
 for ranks in (1,2,4):
     run(fixture, ranks, f"piso-np{ranks}", expected=2)
     assert not (fixture / "results" / f"piso-np{ranks}").exists()
@@ -211,9 +269,8 @@ for ranks in (1,2,4):
 fixture = case("piso-linear-rejection", "kOmega", dt=0.01, end=0.01, fixed=True)
 use_piso(fixture)
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text().replace("linearSolver.kTransport.preconditioner blockJacobi",
-    "linearSolver.kTransport.preconditioner jacobi").replace("linearSolver.kTransport.maxIterations 2000",
-    "linearSolver.kTransport.maxIterations 1"))
+set_block_value(path, "linearSolver kTransport", "preconditioner", "jacobi")
+set_block_value(path, "linearSolver kTransport", "maxIterations", 1)
 for ranks in (1,2,4):
     text = run(fixture, ranks, f"np{ranks}", expected=2)
     assert "linear=inexact" in text and "converged=true" not in text
@@ -225,8 +282,10 @@ for ranks in (1,2,4):
 fixture = case("piso-segregated-komega", "kOmega", "bdf2", dt=0.01, end=0.03)
 use_piso(fixture)
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text().replace("turbulence.relaxation 0.7", "turbulence.relaxation 1")
-    + "turbulence.coupling segregated\ncoupling.initializePotentialFlow 1\n")
+set_block_value(path, "turbulence", "relaxation", 1)
+set_block_value(path, "turbulence", "coupling", "segregated")
+set_block_value(path, "turbulence", "correctors", 1)
+set_block_value(path, "coupling", "initializePotentialFlow", "true")
 w_old = k_old = 1.0
 w_older = k_older = 1.0
 for step in range(3):
@@ -247,10 +306,12 @@ for ranks in (1, 2, 4):
 fixture = case("komega-viscosity-bound", "kOmega", dt=0.001, end=0.001)
 use_piso(fixture)
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text().replace("turbulence.relaxation 0.7", "turbulence.relaxation 1")
-    + "turbulence.coupling segregated\n")
+set_block_value(path, "turbulence", "relaxation", 1)
+set_block_value(path, "turbulence", "coupling", "segregated")
+set_block_value(path, "turbulence", "correctors", 1)
 path = fixture / "physics/thermal.bs"
-path.write_text(path.read_text()+"maxTurbulentViscosityRatio 10\n")
+path.write_text(re.sub(r"(?m)^maxTurbulentViscosityRatio\s+.*$",
+    "maxTurbulentViscosityRatio 10", path.read_text()))
 (fixture / "fields/initial/omega.field").write_text(field("omega", "scalar", "1e-20"))
 for ranks in (1, 2, 4):
     run(fixture, ranks, f"np{ranks}")
@@ -258,7 +319,7 @@ for ranks in (1, 2, 4):
     assert min(values(fixture, f"np{ranks}", "omega").values()) > 0
 
 path = fixture / "numerics/solution.bs"
-path.write_text(path.read_text().replace("turbulence.relaxation 1", "turbulence.relaxation 0.7"))
+set_block_value(path, "turbulence", "relaxation", "0.7")
 text = run(fixture, 1, "invalid-relaxation", expected=1)
 assert "requires turbulence.relaxation 1" in text
 summary["segregated_piso"] = "sequential BDF2 recurrence, viscosity bound, relaxation validation: passed"
@@ -270,15 +331,19 @@ for model in ("SA", "kOmega", "kEpsilon"):
     fixture = case("grouped-piso-" + model, model, method="bdf2", dt=0.01, end=0.03)
     use_piso(fixture)
     path = fixture / "numerics/solution.bs"
-    base_settings = path.read_text().replace("coupling.maxIterations 1", "coupling.maxIterations 200")
-    path.write_text(base_settings + "turbulence.correctors 1\n")
+    set_block_value(path, "coupling", "maxIterations", 200)
+    for key in ("velocity", "momentum", "pressureCorrection"):
+        set_block_value(path, "convergence", key, "1e-9")
+    set_block_value(path, "turbulence", "correctors", 1)
+    base_settings = path.read_text()
     reference_log = run(fixture, 1, "reference")
     names = {"SA": ["nuTilda", "mut"], "kOmega": ["k", "omega", "mut"],
              "kEpsilon": ["k", "epsilon", "mut"]}[model]
     reference = {name: values(fixture, "reference", name) for name in names}
     reference_passes = sum(map(int, re.findall(r"^PISO (\d+) .*converged=true", reference_log, re.M)))
     for ranks in (1, 2, 4):
-        path.write_text(base_settings + "turbulence.correctors 4\n")
+        path.write_text(base_settings)
+        set_block_value(path, "turbulence", "correctors", 4)
         text = run(fixture, ranks, f"grouped-np{ranks}")
         completed = re.findall(r"^PISO (\d+) .*converged=true", text, re.M)
         assert len(completed) == 3 and "linear=inexact" not in text
@@ -286,7 +351,8 @@ for model in ("SA", "kOmega", "kEpsilon"):
         for name, expected in reference.items():
             actual = values(fixture, f"grouped-np{ranks}", name)
             assert max(abs(actual[i] - expected[i]) for i in actual) < 1e-8, (model, ranks, name)
-    path.write_text(base_settings + "turbulence.maxIterations 2\nturbulence.correctors 3\n")
+    path.write_text(base_settings)
+    set_block_value(path, "turbulence", "correctors", 0)
     run(fixture, 1, "invalid-corrector-limit", expected=1)
     grouped.append(model)
 summary["grouped_piso"] = dict(models=grouped, ranks=[1, 2, 4], steps=3,

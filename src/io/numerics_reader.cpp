@@ -163,6 +163,7 @@ Methods readMethodsFile(const std::filesystem::path& path) {
         invalid(path, line, "only time, equation.* and operation.* are valid methods entries");
     }
 
+    if (!has_time) throw std::runtime_error(path.string() + ": missing entry time");
     return result;
 }
 

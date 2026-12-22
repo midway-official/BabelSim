@@ -45,6 +45,8 @@ EquationControl readEquationOptions(const Methods& methods, const Parameters& pa
     const auto& p = parameters;
     auto& c = result.linear;
     const auto prefix = "linearSolver." + name + ".";
+    if (!p.contains(prefix + "method"))
+        throw std::invalid_argument(p.sourcePath().string() + ": missing linearSolver " + name + " method");
     const auto solver = p.word(prefix + "method");
     if (solver == "cg")
         c.solver = LinearSolverType::ConjugateGradient;

@@ -1,7 +1,6 @@
 #include "babelsim/application.h"
 #include "babelsim/case.h"
 #include "babelsim/equ.h"
-#include "description.h"
 #include "babelsim/geometry.h"
 #include "babelsim/solver.h"
 #include "../RANS/api.h"
@@ -10,28 +9,27 @@
 namespace babelsim {
 SolverResult runTransientSimple(Case& problem) {
     const monitor::Reporter reporter("Transient SIMPLE");
-    const auto& spec = physics::transient_simple::description();
-    const auto config = problem.read.config(spec);
-    const auto fluid = rans::FluidConfig::read(config);
-    const auto& solution = config.solution;
-    const int maxIterations = solution.integer("coupling.maxIterations");
-    const int nonOrthogonalCorrections = solution.integer("coupling.nonOrthogonalCorrections");
-    const double velocityRelaxation = solution.number("coupling.velocityRelaxation");
-    const double pressureRelaxation = solution.number("coupling.pressureRelaxation");
-    const double continuityTolerance = solution.number("convergence.continuity");
-    const double velocityTolerance = solution.number("convergence.velocity");
-    const double momentumTolerance = solution.number("convergence.momentum");
-    const double pressureTolerance = solution.number("convergence.pressureCorrection");
+    problem.read.timeMethod({TimeMethod::Euler, TimeMethod::BDF2});
+    const auto fluid = rans::FluidConfig::read(problem.read.physics());
+    const auto coupling = problem.read.solution("coupling");
+    const auto convergence = problem.read.solution("convergence");
+    const int maxIterations = coupling.integer("maxIterations");
+    const double velocityRelaxation = coupling.number("velocityRelaxation");
+    const double pressureRelaxation = coupling.number("pressureRelaxation");
+    const double continuityTolerance = convergence.number("continuity");
+    const double velocityTolerance = convergence.number("velocity");
+    const double momentumTolerance = convergence.number("momentum");
+    const double pressureTolerance = convergence.number("pressureCorrection");
 
     auto& U = problem.load.vectorField("U");
     auto& p = problem.load.scalarField("p");
     auto& phi = problem.create.faceScalarField("phi");
     auto& pPrime = problem.create.correctionField(p, "pPrime");
-    auto momentumEquation = problem.equation("momentum", U);
-    auto pressureCorrectionEquation = problem.equation("pressureCorrection", pPrime);
+    auto momentumEquation = problem.equation("momentum", U, {"convection", "diffusion"});
+    auto pressureCorrectionEquation = problem.equation("pressureCorrection", pPrime, {"diffusion"});
     const auto pressureOptions = pressureCorrectionEquation.options("diffusion");
     const int pressureSolves = pressureOptions.diffusion == DiffusionMethod::Orthogonal
-        ? 1 : nonOrthogonalCorrections + 1;
+        ? 1 : coupling.integer("nonOrthogonalCorrections") + 1;
 
     phi = math::flux(U, momentumEquation.options());
     auto turbulence = rans::create(problem, U, phi, fluid, momentumEquation.options());
@@ -57,8 +55,8 @@ SolverResult runTransientSimple(Case& problem) {
             // Assemble the momentum equation.
             momentumEquation.reset();
             equ::ddt(momentumEquation, fluid.density, U_old);
-            equ::div(momentumEquation, phi, fluid.density, "convection");
-            equ::laplacian(momentumEquation, muEff, -1, "diffusion");
+            momentumEquation.convection(phi, fluid.density);
+            momentumEquation.diffusion(muEff);
             equ::source(momentumEquation, -math::grad(p, pressureOptions));
             if (turbulence)
             equ::source(momentumEquation, math::div(
@@ -91,7 +89,7 @@ SolverResult runTransientSimple(Case& problem) {
             double pressureLinearResidual = 0.0;
             for (int correction = 0; correction < pressureSolves; ++correction) {
                 pressureCorrectionEquation.reset();
-                equ::laplacian(pressureCorrectionEquation, rAU, -1, "diffusion");
+                pressureCorrectionEquation.diffusion(rAU);
                 equ::source(pressureCorrectionEquation, -divPhiH);
                 pressureCorrectionEquation.anchorIfNeeded(0.0);
                 const auto pressureSolve = equ::solve(pressureCorrectionEquation);
@@ -143,5 +141,5 @@ SolverResult runTransientSimple(Case& problem) {
     }
     return SolverResult::completed();
 }
-const SolverRegistration transient_simple(physics::transient_simple::description(), runTransientSimple);
+const SolverRegistration transient_simple("transientSimple", runTransientSimple, "Transient incompressible SIMPLE coupling.");
 }

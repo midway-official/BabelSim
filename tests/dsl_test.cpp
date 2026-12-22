@@ -1,7 +1,5 @@
-#include "../src/physics/heat/description.h"
 #include "babelsim/case.h"
 #include "babelsim/result_reader.h"
-#include "babelsim/solver.h"
 #include "internal/field_access.h"
 #include "runtime/runtime.h"
 #include "test_util.h"
@@ -97,28 +95,26 @@ void checkTensor() {
     throw std::runtime_error("nonsymmetric tensor accepted");
 }
 void checkCase(const std::filesystem::path& path) {
-    writeCaseTemplate(physics::heat::description(),path);
-    std::ofstream(path/"physics/input.bs")<<"gravity (0 -9.81 0)\nK (1 0 0 0 2 0 0 0 3)\nvalues (1 2 3 4)\nsourceTable data.csv\n";
+    std::filesystem::copy("cases/heat", path, std::filesystem::copy_options::recursive);
+    std::ofstream(path/"physics/input.bs")<<"density 1\nheatCapacity 1\nconductivity 0.1\nsource 0\n"
+        <<"gravity (0 -9.81 0)\nK (1 0 0 0 2 0 0 0 3)\nvalues (1 2 3 4)\nsourceTable data.csv\n";
     std::ofstream(path/"physics/data.csv")<<"time,value\n0,1\n2,3\n";
     std::ofstream(path/"case.bs")<<"solver heat\nphysics physics/input.bs\n";
-    ModuleDescription spec;
-    spec.name="user";
-    spec.physicsVector("gravity", "m/s^2", "Gravity vector.");
-    spec.physicsTensor("K", "W/(m*K)", "Conductivity tensor.");
-    spec.physicsArray("values", "1", "Scalar values.");
-    spec.physicsTable("sourceTable", "1", "Time-dependent source table.");
-    spec.solutionInteger("iterations", "Maximum correction count.").defaultValue(42).min(1);
     Case problem(path,"sample");
-    const auto config=problem.read.config(spec);
-    const auto& source=config.physics.table("sourceTable");
-    require(config.physics.vector("gravity").y==-9.81 && config.physics.tensor("K")[1][1]==2 &&
-        config.physics.array("values").size()==4 && config.solution.integer("iterations")==42,
-        "typed parameters");
+    const auto& physics=problem.read.physics();
+    const auto source=physics.table("sourceTable");
+    require(physics.vector("gravity").y==-9.81 && physics.tensor("K")[1][1]==2 &&
+        physics.array("values").size()==4 && near(physics.positive("density"),1),
+        "direct typed parameter reads");
     require(source(-1)==1 && source(1)==2 && source(3)==3,"table interpolation and clamping");
+    physics.positive("heatCapacity");
+    physics.nonnegative("conductivity");
+    physics.number("source");
+    physics.requireAllUsed();
     auto& T=problem.load.cellScalar("T");
     auto& phi=problem.create.faceScalar("phi",5);
     problem.output.select(phi);
-    auto equation=problem.equation("temperature",T);
+    auto equation=problem.equation("temperature",T,{"diffusion"});
     auto clock=problem.timeStepper();
     auto& old=clock.history(T);
     problem.finalizeInitialization();

@@ -4,36 +4,32 @@
 #include "internal/backend_session.h"
 #include "io/performance_writer.h"
 #include "io/solver_arguments.h"
+#include "io/catalog.h"
 
 #include <mpi.h>
 
 #include <chrono>
-#include <cstring>
-#include <set>
+#include <map>
 #include <stdexcept>
 #include <string>
 
 namespace babelsim {
 
-const SolverRegistration*& SolverRegistration::first() noexcept {
+const ModuleRegistration*& ModuleRegistration::first() noexcept {
     // 函数内的零初始化头指针不依赖跨翻译单元的构造顺序。
-    static const SolverRegistration* head = nullptr;
+    static const ModuleRegistration* head = nullptr;
     return head;
 }
 
-SolverRegistration::SolverRegistration(const char* name, SolverResult (*run)(Case&),
-                                       const ModuleDescription* description) noexcept
-    : m_name(name), m_run(run), m_description(description), m_next(first()) {
+ModuleRegistration::ModuleRegistration(const char* name, Runner run, const char* summary,
+                                       bool solver) noexcept
+    : m_name(name), m_run(run), m_summary(summary), m_solver(solver), m_next(first()) {
     first() = this;
 }
 
-SolverRegistration::SolverRegistration(const ModuleDescription& description,
-                                       SolverResult (*run)(Case&)) noexcept
-    : SolverRegistration(description.name.c_str(), run, &description) {}
-
-SolverRegistration::~SolverRegistration() noexcept {
+ModuleRegistration::~ModuleRegistration() noexcept {
     // 既支持正常静态析构，也避免临时注册对象离开作用域后留下悬空描述项。
-    const SolverRegistration** link = &first();
+    const ModuleRegistration** link = &first();
     while (*link != nullptr && *link != this)
         link = &(*link)->m_next;
     if (*link != nullptr)
@@ -65,68 +61,42 @@ int babelsim::runApplication(int argc, char* argv[], ApplicationErrorHandler onE
     int status = 1;
     try {
         const auto arguments = io::parseSolverArguments(argc, argv);
-        const SolverRegistration* solvers = SolverRegistration::first();
-        if (solvers == nullptr)
-            throw std::invalid_argument("no registered solvers");
-        for (const auto* entry = solvers; entry != nullptr; entry = entry->m_next) {
-            if (entry->m_name == nullptr || entry->m_run == nullptr)
+        std::map<std::string, const ModuleRegistration*> modules;
+        bool hasSolver = false;
+        for (auto* entry = ModuleRegistration::first(); entry; entry = entry->m_next) {
+            if (!entry->m_name || (entry->m_solver && !entry->m_run))
                 throw std::invalid_argument("invalid solver registration");
-            if (entry->m_name[0] == '\0')
+            if (!entry->m_name[0])
                 throw std::invalid_argument("empty solver name");
-            if (entry->m_description) {
-                validateModuleDescription(*entry->m_description);
-                if (entry->m_name != entry->m_description->name)
-                    throw std::invalid_argument(
-                        "solver registration and description names differ: " +
-                        std::string(entry->m_name));
-            }
-            for (const auto* previous = solvers; previous != entry; previous = previous->m_next)
-                if (std::strcmp(previous->m_name, entry->m_name) == 0)
-                    throw std::invalid_argument("duplicate solver registration: " +
-                                                std::string(entry->m_name));
+            if (!modules.emplace(entry->m_name, entry).second)
+                throw std::invalid_argument("duplicate solver registration or model name: " +
+                                            std::string(entry->m_name));
+            hasSolver |= entry->m_solver;
         }
+        if (!hasSolver)
+            throw std::invalid_argument("no registered solvers");
         if (arguments.list || !arguments.describe.empty() || !arguments.case_template.empty()) {
-            const auto models = registeredModuleDescriptions();
-            std::set<std::string> moduleNames;
-            for (const auto* entry = solvers; entry; entry = entry->m_next)
-                moduleNames.insert(entry->m_name);
-            for (const auto* description : models)
-                if (!moduleNames.insert(description->name).second)
-                    throw std::invalid_argument("duplicate module registration: " +
-                                                description->name);
             const auto parallel = ParallelContext::world();
-            if (arguments.list) {
-                if (parallel.rank == 0) {
-                    std::vector<ModuleListing> modules;
-                    for (const auto* entry = solvers; entry; entry = entry->m_next)
-                        modules.push_back({entry->m_name, true, entry->m_description != nullptr});
-                    for (const auto* description : models)
-                        modules.push_back({description->name, false, true});
-                    writeModuleList(modules);
+            if (parallel.rank == 0) {
+                for (const auto& [name, entry] : modules) {
+                    if (arguments.list)
+                        io::listModule(name, entry->m_solver);
                 }
-            } else {
-                const std::string name =
-                    arguments.describe.empty() ? arguments.case_template : arguments.describe;
-                const ModuleDescription* description = nullptr;
-                for (const auto* entry = solvers; entry; entry = entry->m_next)
-                    if (name == entry->m_name)
-                        description = entry->m_description;
-                if (!description)
-                    for (const auto* model : models)
-                        if (model->name == name)
-                            description = model;
-                if (!description)
-                    throw std::invalid_argument("no description registered for module: " + name);
-                if (parallel.rank == 0) {
-                    if (!arguments.case_template.empty())
-                        writeCaseTemplate(*description, arguments.output_directory);
+                if (!arguments.list) {
+                    const auto& name = arguments.describe.empty() ? arguments.case_template : arguments.describe;
+                    const auto it = modules.find(name);
+                    if (it == modules.end())
+                        throw std::invalid_argument("unknown module: " + name);
+                    const auto& entry = *it->second;
+                    if (!arguments.describe.empty())
+                        io::describeModule(name, entry.m_solver, entry.m_summary, arguments.format == "json");
+                    else if (entry.m_solver)
+                        io::writeCaseTemplate(name, arguments.output_directory);
                     else
-                        writeModuleDescription(*description, arguments.format == "json"
-                                                                 ? ModuleOutputFormat::Json
-                                                                 : ModuleOutputFormat::Markdown);
+                        throw std::invalid_argument("a case template requires a solver: " + name);
                 }
-                parallel.barrier();
             }
+            parallel.barrier();
             status = 0;
         } else {
             const auto case_start = std::chrono::steady_clock::now();
@@ -134,19 +104,15 @@ int babelsim::runApplication(int argc, char* argv[], ApplicationErrorHandler onE
             const double case_setup_seconds =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - case_start)
                     .count();
-            const SolverRegistration* selected = solvers;
-            while (selected != nullptr && problem.solver() != selected->m_name)
-                selected = selected->m_next;
-            if (selected == nullptr)
+            const auto selected = modules.find(problem.solver());
+            if (selected == modules.end() || !selected->second->m_solver)
                 throw std::invalid_argument("unknown BabelSim solver: " + problem.solver());
-            if (selected->m_description)
-                problem.prepareSolver(*selected->m_description);
             const auto solver_start = std::chrono::steady_clock::now();
             problem.m_implementation->checking = arguments.check;
             problem.m_implementation->show_config = arguments.show_config;
             SolverResult result;
             try {
-                result = selected->m_run(problem);
+                result = selected->second->m_run(problem);
                 if (arguments.check)
                     throw std::logic_error("solver did not call finalizeInitialization()");
             } catch (const InitializationChecked&) {

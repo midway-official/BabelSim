@@ -1,5 +1,4 @@
 #include "case_state.h"
-#include "io/module_description_support.h"
 
 namespace babelsim::time {
 struct HistoryAccess {
@@ -81,7 +80,7 @@ void Case::Implementation::checkpoint() {
     if (!output.checkpoint_interval || last_checkpoint==run_time.step() || !clock || clock->step()==0) return;
     if (clock->step()%output.checkpoint_interval && !clock->finished()) return;
     io::Restart state;
-    state.method=detail::module_description::timeName(run_time.methods().time);
+    state.method=timeMethodName(run_time.methods().time);
     io::OutputFields previous,older;
     time::HistoryAccess::capture(*clock,state,previous,older);
     io::writeCheckpoint(paths.series/"checkpoints"/io::timeName(clock->value()),mesh,parallel,definition.solver,

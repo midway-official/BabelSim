@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sequential two-core, one-factor-at-a-time startup stability experiments."""
 from pathlib import Path
-import json,os,re,shutil,subprocess,time
+import json,os,shutil,subprocess,time
 import numpy as np
 from postprocess import Geometry,field
 CASE=Path(__file__).resolve().parent
@@ -15,14 +15,32 @@ EXPERIMENTS=[
  ('bdf2_dt002',.002,{},{}),
 ]
 
-def replace(s,changes):
- for k,v in changes.items():
-  parts=k.split('.')
-  scope='equation '+parts[1] if len(parts)==3 else ('coupling' if k=='nCorrectors' else '')
-  prefix=rf'{re.escape(scope)} \{{\n(?:[ \t]+[^\n]*\n)*?[ \t]+' if scope else ''
-  s,count=re.subn(rf'^({prefix}{re.escape(parts[-1])}\s+).+$',rf'\g<1>{v}',s,flags=re.M)
-  if count!=1: raise ValueError(f'expected one setting for {k}')
- return s
+def set_block_value(text, block_name, key, value):
+ lines=text.splitlines()
+ header=f'{block_name} {{'
+ try: start=next(i for i,line in enumerate(lines) if line.strip()==header)
+ except StopIteration as error: raise ValueError(f'missing block {block_name}') from error
+ end=next((i for i in range(start+1,len(lines)) if lines[i].strip()=='}'),None)
+ if end is None: raise ValueError(f'unclosed block {block_name}')
+ found=next((i for i in range(start+1,end)
+             if lines[i].strip().split(maxsplit=1)[0]==key),None)
+ replacement=f'    {key} {value}'
+ if found is None:
+  lines.insert(end,replacement)
+ else:
+  lines[found]=replacement
+ return '\n'.join(lines)+'\n'
+
+def replace(text,changes):
+ for name,value in changes.items():
+  parts=name.split('.')
+  if len(parts)==3 and parts[0]=='equation':
+   text=set_block_value(text,'equation '+parts[1],parts[2],value)
+  elif name in {'nCorrectors','maxCorrectors','coupling'}:
+   text=set_block_value(text,'coupling',name,value)
+  else:
+   raise ValueError(f'unsupported setting {name}')
+ return text
 
 def main(experiments=EXPERIMENTS, report_name="stability_study"):
  root=CASE/'results/stability';root.mkdir(parents=True,exist_ok=True);geo=Geometry();report=[]

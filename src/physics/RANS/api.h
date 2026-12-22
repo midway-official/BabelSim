@@ -3,7 +3,6 @@
 #include "babelsim/case.h"
 #include "babelsim/solver.h"
 #include "babelsim/history.h"
-#include "babelsim/model_description.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,27 +13,17 @@
 
 namespace babelsim::rans {
 
-// Fluid data is described by the host solver's .bs keys and passed to each
+// Fluid values come directly from the case dictionary and are passed to each
 // turbulence closure through this small model-facing value object.
 struct FluidConfig {
     double density, dynamicViscosity;
     std::string turbulenceModel;
 
-    static FluidConfig read(const ModuleParameters& values) {
-        const auto& physics = values.physics;
+    static FluidConfig read(const Parameters& physics) {
         return {physics.number("density"), physics.number("dynamicViscosity"),
                 physics.word("turbulenceModel")};
     }
 };
-
-inline void describeFluidProperties(ModuleDescription& module) {
-    module.physicsNumber("density", "kg/m^3", "Constant fluid density.")
-        .positive().example(1.0);
-    module.physicsNumber("dynamicViscosity", "Pa*s", "Molecular dynamic viscosity.")
-        .positive().example(0.01);
-    module.physicsWord("turbulenceModel", "Optional RANS closure.")
-        .defaultValue(std::string("none")).oneOf({"none", "SA", "kOmega", "kEpsilon"});
-}
 
 // Per-equation diagnostics retain names and units. Never combine absolute
 // residuals of different transported quantities such as k and omega.

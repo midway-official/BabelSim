@@ -35,6 +35,15 @@ enum class TimeMethod {
     BDF2,
 };
 
+inline const char* timeMethodName(TimeMethod method) {
+    switch (method) {
+    case TimeMethod::Steady: return "steady";
+    case TimeMethod::Euler: return "euler";
+    case TimeMethod::BDF2: return "bdf2";
+    }
+    throw std::invalid_argument("invalid time method");
+}
+
 // Unset options inherit from the next less specific scope. Only resolve
 // defaults at the base of a profile, never when constructing an overlay.
 struct OperatorOptions {

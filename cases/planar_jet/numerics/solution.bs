@@ -1,15 +1,13 @@
 coupling {
     maxIterations 1
     nCorrectors 3
-    nonOrthogonalCorrections 0
     velocityRelaxation 1.0
+    initializePotentialFlow false
+    consistentPressureCorrection false
 }
 
 convergence {
     continuity 1.0e-8
-    velocity 1.0e-7
-    momentum 1.0e-6
-    pressureCorrection 1.0e-7
 }
 
 linearSolver momentum {

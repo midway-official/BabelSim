@@ -4,8 +4,9 @@ coupling {
     maxCorrectors 50
     nonOrthogonalCorrections 0
     velocityRelaxation 1.0
-    initializePotentialFlow 1
+    initializePotentialFlow true
     initialNonOrthogonalCorrections 3
+    consistentPressureCorrection false
 }
 
 convergence {
@@ -19,7 +20,6 @@ convergence {
 
 turbulence {
     relaxation 1.0
-    maxIterations 200
     coupling iterated
     correctors 8
 }

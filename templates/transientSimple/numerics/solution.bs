@@ -1,0 +1,26 @@
+coupling {
+    maxIterations 1000
+    velocityRelaxation 0.7
+    pressureRelaxation 0.3
+}
+
+convergence {
+    continuity 1e-8
+    velocity 1e-7
+    momentum 1e-6
+    pressureCorrection 1e-6
+}
+
+linearSolver momentum {
+    method bicgstab
+    preconditioner jacobi
+    absoluteTol 1e-14
+    relativeTol 1e-10
+}
+
+linearSolver pressureCorrection {
+    method bicgstab
+    preconditioner jacobi
+    absoluteTol 1e-14
+    relativeTol 1e-10
+}

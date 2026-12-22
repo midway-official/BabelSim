@@ -55,15 +55,11 @@ std::string Parameters::word(const std::string& key, const std::string& fallback
 
 bool Parameters::boolean(const std::string& key) const {
     const std::string value = word(key);
-    std::string lower;
-    lower.reserve(value.size());
-    for (const unsigned char character : value)
-        lower.push_back(static_cast<char>(std::tolower(character)));
-    if (lower == "true" || lower == "yes" || lower == "on" || lower == "1")
+    if (value == "true")
         return true;
-    if (lower == "false" || lower == "no" || lower == "off" || lower == "0")
+    if (value == "false")
         return false;
-    invalid(entry(key), "expected true/false, yes/no, or on/off");
+    invalid(entry(key), "expected true or false");
 }
 
 bool Parameters::boolean(const std::string& key, bool fallback) const {
@@ -255,8 +251,8 @@ void Parameters::requireAllUsed() const {
     }
 }
 
-// One entry per line. A block is just a dotted prefix, so duplicates and
-// diagnostics have the same meaning for either spelling.
+// Blocks are the only hierarchical spelling. Dots are reserved for the
+// flattened keys exposed to C++ and are not accepted in dictionary names.
 std::vector<ConfigLine> readConfigLines(const std::filesystem::path& path) {
     const auto tokens = readConfigTokens(path);
     std::vector<ConfigLine> lines;
@@ -276,6 +272,8 @@ std::vector<ConfigLine> readConfigLines(const std::filesystem::path& path) {
         }
         if (first.text == "{" || first.text == "(" || first.text == ")")
             error(first.line, "expected a setting or block name");
+        if (first.text.find('.') != std::string::npos)
+            error(first.line, "dotted names are unsupported; use a nested block");
         const std::string prefix = scopes.empty() ? "" : scopes.back().first + ".";
         ConfigLine line{first.line, {prefix + first.text}};
         while (i < tokens.size() && tokens[i].line == first.line &&

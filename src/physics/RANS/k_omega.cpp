@@ -1,6 +1,6 @@
 #include "api.h"
 #include "babelsim/equ.h"
-#include "description.h"
+#include "babelsim/application.h"
 #include "babelsim/monitor.h"
 
 #include <algorithm>
@@ -8,6 +8,7 @@
 
 namespace babelsim::rans {
 namespace {
+const ModelRegistration registration("kOmega", "Wilcox k-omega transport.");
 
 // 2 dev(symm(grad U)):dev(symm(grad U)); kept local to this model.
 double strainSquared(const Tensor3& gradient) {
@@ -29,28 +30,22 @@ public:
     KOmega(Case& problem, VectorField& velocity, const ScalarField& flux,
              ScalarField& effectiveViscosity, double density, double viscosity,
              const OperatorOptions& hostMomentumOptions)
-        : KOmega(problem, velocity, flux, effectiveViscosity, density, viscosity, hostMomentumOptions,
-            problem.read.config(kOmegaDescription())) {}
-
-    KOmega(Case& problem, VectorField& velocity, const ScalarField& flux,
-             ScalarField& effectiveViscosity, double density, double viscosity,
-             const OperatorOptions& hostMomentumOptions, const ModuleParameters& parameters)
         : U(velocity), phi(flux), muEff(effectiveViscosity), rho(density), mu(viscosity),
           k(problem.load.scalarField("k")), omega(problem.load.scalarField("omega")),
           mut(problem.create.scalarField("mut", 0.0)),
-          relaxation(parameters.solution.number("turbulence.relaxation")),
-          residualTolerance(parameters.solution.number("convergence.turbulence")),
-          kMin(parameters.physics.number("kMin")),
-          omegaMin(parameters.physics.number("omegaMin")),
-          viscosityRatioMax(parameters.physics.number("maxTurbulentViscosityRatio")),
-          betaStar(parameters.physics.number("kOmegaBetaStar")),
-          beta(parameters.physics.number("kOmegaBeta")),
-          gamma(parameters.physics.number("kOmegaGamma")),
-          sigmaK(parameters.physics.number("kOmegaSigmaK")),
-          sigmaOmega(parameters.physics.number("kOmegaSigmaOmega")),
+          relaxation(problem.read.solution("turbulence").number("relaxation")),
+          residualTolerance(problem.read.solution("convergence").number("turbulence")),
+          kMin(problem.read.physics().number("kMin")),
+          omegaMin(problem.read.physics().number("omegaMin")),
+          viscosityRatioMax(problem.read.physics().number("maxTurbulentViscosityRatio")),
+          betaStar(problem.read.physics().number("kOmegaBetaStar")),
+          beta(problem.read.physics().number("kOmegaBeta")),
+          gamma(problem.read.physics().number("kOmegaGamma")),
+          sigmaK(problem.read.physics().number("kOmegaSigmaK")),
+          sigmaOmega(problem.read.physics().number("kOmegaSigmaOmega")),
           momentumOptions(hostMomentumOptions),
-          kEquation(equ::createEquation(problem, kOmegaDescription().equation("kTransport"), k)),
-          omegaEquation(equ::createEquation(problem, kOmegaDescription().equation("omegaTransport"), omega)),
+          kEquation(problem.equation("kTransport", k, {"convection", "diffusion"})),
+          omegaEquation(problem.equation("omegaTransport", omega, {"convection", "diffusion"})),
           kHistory(time::history(k)), omegaHistory(time::history(omega))
     {
         mut.useCalculatedBoundary();
@@ -98,8 +93,8 @@ public:
         // Production and diffusivity stay frozen for this segregated update.
         omegaEquation.reset();
         equ::ddt(omegaEquation, rho, omegaHistory);
-        equ::div(omegaEquation, phi, rho, "convection");
-        equ::laplacian(omegaEquation, omegaDiffusivity, -1, "diffusion");
+        omegaEquation.convection(phi, rho);
+        omegaEquation.diffusion(omegaDiffusivity);
         equ::reaction(omegaEquation, omegaDestructionRate);
         equ::source(omegaEquation, omegaProduction);
         const double omegaResidual = diagnostics::relativeResidual(omegaEquation, omega);
@@ -112,8 +107,8 @@ public:
 
         kEquation.reset();
         equ::ddt(kEquation, rho, kHistory);
-        equ::div(kEquation, phi, rho, "convection");
-        equ::laplacian(kEquation, kDiffusivity, -1, "diffusion");
+        kEquation.convection(phi, rho);
+        kEquation.diffusion(kDiffusivity);
         equ::reaction(kEquation, betaStar * rho * omega);
         equ::source(kEquation, production);
         const double kResidual = diagnostics::relativeResidual(kEquation, k);

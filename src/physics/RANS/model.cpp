@@ -41,9 +41,6 @@ Turbulence::Turbulence(Case& problem, VectorField& velocity, const ScalarField& 
         velocity.location() != FieldLocation::Cell || phi.location() != FieldLocation::Face)
         throw std::invalid_argument("RANS requires Case cell velocity and initialized face flux");
     momentumOptions_.requireComplete("RANS momentum options");
-    if (!(fluid.density > 0) || !(fluid.dynamicViscosity > 0) ||
-        !std::isfinite(fluid.density) || !std::isfinite(fluid.dynamicViscosity))
-        throw std::invalid_argument("RANS requires positive finite fluid properties");
     viscosity_ = &problem.create.scalarField("muEffective", fluid.dynamicViscosity);
     model_.reset(createModel(problem, velocity, phi, *viscosity_, fluid, momentumOptions));
 }
