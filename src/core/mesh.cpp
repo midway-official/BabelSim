@@ -4,8 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <map>
-#include <set>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -162,79 +161,47 @@ std::vector<PolygonTriangle> polygonTriangles(const std::vector<Index>& ids,
     return triangles;
 }
 
-Vec3 polygonAreaVector(const std::vector<Index>& ids, const MeshStorage<Vec3>& vertices) {
-    Vec3 area{};
-    for (const PolygonTriangle& triangle : polygonTriangles(ids, vertices)) {
-        const Vec3& a = vertices[static_cast<std::size_t>(triangle.a)];
-        const Vec3& b = vertices[static_cast<std::size_t>(triangle.b)];
-        const Vec3& c = vertices[static_cast<std::size_t>(triangle.c)];
-        area += 0.5 * cross(b - a, c - a);
+// Accumulate in input-face order, exactly as in the cell-face rows. Reuse
+// the final oriented triangulation for the face geometry and both cells.
+void accumulateCellGeometry(const std::vector<PolygonTriangle>& triangles,
+                            const MeshStorage<Vec3>& vertices, const Vec3& reference,
+                            double sign, double& volume, Vec3& moment) {
+    for (const auto& triangle : triangles) {
+        const Vec3& a = vertices[triangle.a];
+        const Vec3& b = vertices[triangle.b];
+        const Vec3& d = vertices[triangle.c];
+        const double tetra =
+            sign * dot(a - reference, cross(b - reference, d - reference)) / 6.0;
+        volume += tetra;
+        moment += tetra * ((reference + a + b + d) / 4.0);
     }
-    return area;
 }
 
-std::pair<Vec3, double> polygonGeometry(const std::vector<Index>& ids,
-                                        const MeshStorage<Vec3>& vertices) {
+struct FaceGeometry {
     Vec3 centre{};
-    double total = 0.0;
-    for (const PolygonTriangle& triangle : polygonTriangles(ids, vertices)) {
-        const Vec3& a = vertices[static_cast<std::size_t>(triangle.a)];
-        const Vec3& b = vertices[static_cast<std::size_t>(triangle.b)];
-        const Vec3& c = vertices[static_cast<std::size_t>(triangle.c)];
+    Vec3 area_vector{};
+    double area = 0.0;
+};
+
+FaceGeometry polygonGeometry(const std::vector<PolygonTriangle>& triangles,
+                             const MeshStorage<Vec3>& vertices) {
+    FaceGeometry result;
+    for (const auto& triangle : triangles) {
+        const Vec3& a = vertices[triangle.a];
+        const Vec3& b = vertices[triangle.b];
+        const Vec3& c = vertices[triangle.c];
         const Vec3 area = 0.5 * cross(b - a, c - a);
         const double weight = norm(area);
-        if (!(weight > 0.0) || !std::isfinite(weight)) {
+        if (!(weight > 0.0) || !std::isfinite(weight))
             throw std::invalid_argument("polyhedral mesh contains a degenerate face triangle");
-        }
-        centre += weight * ((a + b + c) / 3.0);
-        total += weight;
+        result.area_vector += area;
+        result.centre += weight * ((a + b + c) / 3.0);
+        result.area += weight;
     }
-    if (!(total > 0.0) || !std::isfinite(total)) {
+    if (!(result.area > 0.0) || !std::isfinite(result.area))
         throw std::invalid_argument("polyhedral mesh contains a degenerate face");
-    }
-    return {centre / total, total};
-}
-
-// Topology is complete and geometry arrays already have their final size.
-// These phases only fill cached geometry; they do not change connectivity.
-void computeCellGeometry(Mesh& mesh, Index cell_count, const std::vector<Vec3>& cell_point_sums,
-                         const std::vector<Index>& cell_point_counts,
-                         const std::vector<std::vector<Index>>& cell_faces) {
-    auto& storage = detail::meshData(mesh);
-    for (Index cell = 0; cell < cell_count; ++cell) {
-        const std::size_t c = static_cast<std::size_t>(cell);
-        if (cell_faces[c].empty())
-            throw std::invalid_argument("polyhedral cell has no faces");
-        const Vec3 reference =
-            cell_point_sums[c] / static_cast<double>(std::max<Index>(1, cell_point_counts[c]));
-        double volume = 0.0;
-        Vec3 moment{};
-        for (Index face : cell_faces[c]) {
-            const std::size_t f = static_cast<std::size_t>(face);
-            const Index sign = storage.face_owner[f] == cell ? 1 : -1;
-            const Index first = storage.face_point_offsets[f];
-            const Index last = storage.face_point_offsets[f + 1U];
-            std::vector<Index> ids;
-            ids.reserve(static_cast<std::size_t>(last - first));
-            for (Index i = first; i < last; ++i)
-                ids.push_back(storage.face_point_ids[static_cast<std::size_t>(i)]);
-            for (const PolygonTriangle& triangle : polygonTriangles(ids, storage.vertices)) {
-                const Vec3& a = storage.vertices[static_cast<std::size_t>(triangle.a)];
-                const Vec3& b = storage.vertices[static_cast<std::size_t>(triangle.b)];
-                const Vec3& d = storage.vertices[static_cast<std::size_t>(triangle.c)];
-                const double tetra =
-                    sign * dot(a - reference, cross(b - reference, d - reference)) / 6.0;
-                volume += tetra;
-                moment += tetra * ((reference + a + b + d) / 4.0);
-            }
-        }
-        if (!(volume > 0.0) || !std::isfinite(volume)) {
-            throw std::invalid_argument("polyhedral cell has non-positive signed volume");
-        }
-        storage.cell_volumes[c] = volume;
-        storage.cell_inverse_volumes[c] = 1.0 / volume;
-        storage.cell_centres[c] = moment / volume;
-    }
+    result.centre = result.centre / result.area;
+    return result;
 }
 
 void computeFaceInterpolationGeometry(Mesh& mesh) {
@@ -361,17 +328,18 @@ void Mesh::setPartition(Index global_cells, Index global_faces, Index layers, st
         face_owners.size() != face_ids.size()) {
         throw std::invalid_argument("unstructured partition metadata is invalid");
     }
-    std::set<Index> seen_cells;
+    if (!detail::uniqueMeshIds(cell_ids))
+        throw std::invalid_argument("unstructured partition cell metadata is invalid");
     for (std::size_t cell = 0; cell < cell_ids.size(); ++cell) {
         if (cell_ids[cell] < 0 || cell_ids[cell] >= global_cells || cell_owners[cell] < 0 ||
-            cell_depths[cell] < 0 || !seen_cells.insert(cell_ids[cell]).second) {
+            cell_depths[cell] < 0) {
             throw std::invalid_argument("unstructured partition cell metadata is invalid");
         }
     }
-    std::set<Index> seen_faces;
+    if (!detail::uniqueMeshIds(face_ids))
+        throw std::invalid_argument("unstructured partition face metadata is invalid");
     for (std::size_t face = 0; face < face_ids.size(); ++face) {
-        if (face_ids[face] < 0 || face_ids[face]>=global_faces || face_owners[face] < 0 ||
-            !seen_faces.insert(face_ids[face]).second) {
+        if (face_ids[face] < 0 || face_ids[face]>=global_faces || face_owners[face] < 0) {
             throw std::invalid_argument("unstructured partition face metadata is invalid");
         }
     }
@@ -385,6 +353,7 @@ void Mesh::setPartition(Index global_cells, Index global_faces, Index layers, st
     m_storage.face_global_ids.assign(std::move(face_ids));
     m_storage.face_owner_ranks.assign(std::move(face_owners));
     m_storage.owned_cells.clear();
+    m_storage.owned_cells.reserve(cellCount());
     m_storage.cell_owned_indices.assign(static_cast<std::size_t>(cellCount()), invalid_index);
     for (Index cell = 0; cell < cellCount(); ++cell) {
         const std::size_t c = static_cast<std::size_t>(cell);
@@ -400,6 +369,7 @@ void Mesh::setPartition(Index global_cells, Index global_faces, Index layers, st
         throw std::invalid_argument("partition owns no cells on this rank");
     }
     m_storage.owned_faces.clear();
+    m_storage.owned_faces.reserve(faceCount());
     for (Index face = 0; face < faceCount(); ++face) {
         const std::size_t f = static_cast<std::size_t>(face);
         const Index owner = m_storage.face_owner[f];
@@ -428,6 +398,8 @@ Mesh Mesh::polyhedral(std::vector<Vec3> vertices, std::vector<PolyhedralFaceSpec
     Index cell_count = 0;
     for (const PolyhedralFaceSpec& face : faces) {
         if (face.owner < 0 || face.neighbour < invalid_index ||
+            face.owner == std::numeric_limits<Index>::max() ||
+            face.neighbour == std::numeric_limits<Index>::max() ||
             (face.neighbour != invalid_index && face.neighbour == face.owner)) {
             throw std::invalid_argument("polyhedral face has invalid owner/neighbour");
         }
@@ -447,13 +419,21 @@ Mesh Mesh::polyhedral(std::vector<Vec3> vertices, std::vector<PolyhedralFaceSpec
 
     std::vector<Vec3> cell_point_sums(static_cast<std::size_t>(cell_count));
     std::vector<Index> cell_point_counts(static_cast<std::size_t>(cell_count), 0);
-    std::vector<std::vector<Index>> cell_faces(static_cast<std::size_t>(cell_count));
-    std::vector<std::vector<Index>> cell_signs(static_cast<std::size_t>(cell_count));
-    std::vector<std::set<Index>> cell_neighbours(static_cast<std::size_t>(cell_count));
+    auto& storage = mesh.m_storage;
+    storage.cell_face_offsets.resize(static_cast<std::size_t>(cell_count) + 1);
+    std::size_t point_count = 0, incidence_count = 0;
 
     // Establish a stable orientation reference before processing any face.  A
     // running average would make the orientation depend on input face order.
     for (const PolyhedralFaceSpec& face : faces) {
+        point_count += face.vertices.size();
+        incidence_count += face.neighbour == invalid_index ? 1 : 2;
+        if (point_count > std::numeric_limits<Index>::max() ||
+            incidence_count > std::numeric_limits<Index>::max())
+            throw std::invalid_argument("polyhedral connectivity exceeds 32-bit indexing");
+        ++storage.cell_face_offsets[face.owner + 1];
+        if (face.neighbour != invalid_index)
+            ++storage.cell_face_offsets[face.neighbour + 1];
         Vec3 sum{};
         for (Index vertex : face.vertices) {
             requireIndex(vertex, mesh.vertexCount(), "face");
@@ -469,36 +449,53 @@ Mesh Mesh::polyhedral(std::vector<Vec3> vertices, std::vector<PolyhedralFaceSpec
         }
     }
 
-    mesh.m_storage.face_point_offsets.push_back(0);
-    mesh.m_storage.face_neighbour.reserve(faces.size());
-    mesh.m_storage.face_owner.reserve(faces.size());
-    mesh.m_storage.face_patch.reserve(faces.size());
-    mesh.m_storage.face_centres.reserve(faces.size());
-    mesh.m_storage.face_area_vectors.reserve(faces.size());
-
+    for (Index cell = 0; cell < cell_count; ++cell) {
+        if (!storage.cell_face_offsets[cell + 1])
+            throw std::invalid_argument("polyhedral cell has no faces");
+        cell_point_sums[cell] = cell_point_sums[cell] /
+            static_cast<double>(std::max<Index>(1, cell_point_counts[cell]));
+    }
+    // Count first, then write directly into the final CSR layout.
+    auto& offsets = storage.cell_face_offsets;
+    std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+    std::vector<Index> cursor(offsets.begin(), offsets.end() - 1);
+    storage.cell_face_ids.resize(incidence_count);
+    storage.cell_face_signs.resize(incidence_count);
+    storage.cell_centres.resize(cell_count);
+    storage.cell_volumes.resize(cell_count);
+    storage.cell_inverse_volumes.resize(cell_count);
+    storage.face_point_offsets.reserve(faces.size() + 1);
+    storage.face_point_offsets.push_back(0);
+    storage.face_point_ids.reserve(point_count);
+    storage.face_neighbour.reserve(faces.size());
+    storage.face_owner.reserve(faces.size());
+    storage.face_patch.reserve(faces.size());
+    storage.boundary_slot.assign(faces.size(), invalid_index);
+    storage.face_centres.reserve(faces.size());
+    storage.face_area_vectors.reserve(faces.size());
+    storage.face_areas.reserve(faces.size());
+    storage.face_normals.reserve(faces.size());
+    storage.face_owner_weights.resize(faces.size());
+    storage.face_non_orthogonal.resize(faces.size());
+    storage.face_skewness.resize(faces.size());
+    storage.face_orthogonal_coefficients.resize(faces.size());
+    std::vector<Index> last_face(mesh.vertexCount(), invalid_index);
     for (std::size_t input_face = 0; input_face < faces.size(); ++input_face) {
         PolyhedralFaceSpec face = std::move(faces[input_face]);
         if (face.vertices.size() < 3) {
             throw std::invalid_argument("polyhedral face has fewer than three vertices");
         }
-        std::set<Index> unique;
         Vec3 face_point_sum{};
         for (Index vertex : face.vertices) {
             requireIndex(vertex, mesh.vertexCount(), "face");
-            if (!unique.insert(vertex).second) {
+            if (last_face[vertex] == static_cast<Index>(input_face)) {
                 throw std::invalid_argument("polyhedral face repeats a vertex");
             }
+            last_face[vertex] = static_cast<Index>(input_face);
             face_point_sum += mesh.m_storage.vertices[static_cast<std::size_t>(vertex)];
         }
         const Vec3 point_average = face_point_sum / static_cast<double>(face.vertices.size());
-        cell_faces[static_cast<std::size_t>(face.owner)].push_back(static_cast<Index>(input_face));
-        cell_signs[static_cast<std::size_t>(face.owner)].push_back(1);
         if (face.neighbour != invalid_index) {
-            cell_faces[static_cast<std::size_t>(face.neighbour)].push_back(
-                static_cast<Index>(input_face));
-            cell_signs[static_cast<std::size_t>(face.neighbour)].push_back(-1);
-            cell_neighbours[static_cast<std::size_t>(face.owner)].insert(face.neighbour);
-            cell_neighbours[static_cast<std::size_t>(face.neighbour)].insert(face.owner);
             if (face.patch != invalid_index) {
                 throw std::invalid_argument(
                     "internal polyhedral face cannot belong to a boundary patch");
@@ -512,21 +509,25 @@ Mesh Mesh::polyhedral(std::vector<Vec3> vertices, std::vector<PolyhedralFaceSpec
         // Orient the ring from the owner toward the exterior.  The arithmetic
         // average is only used to choose orientation; the final cell centre is
         // computed from signed face tetrahedra below.
-        Vec3 area = polygonAreaVector(face.vertices, mesh.m_storage.vertices);
-        // A provisional owner centre based on all owner face points gives a
-        // deterministic outward direction for non-centred input rings.
-        const Vec3 owner_estimate =
-            cell_point_sums[static_cast<std::size_t>(face.owner)] /
-            static_cast<double>(
-                std::max<Index>(1, cell_point_counts[static_cast<std::size_t>(face.owner)]));
-        if (dot(area, point_average - owner_estimate) < 0.0) {
+        auto triangles = polygonTriangles(face.vertices, storage.vertices);
+        auto geometry = polygonGeometry(triangles, storage.vertices);
+        if (dot(geometry.area_vector, point_average - cell_point_sums[face.owner]) < 0.0) {
             std::reverse(face.vertices.begin() + 1, face.vertices.end());
-            area = polygonAreaVector(face.vertices, mesh.m_storage.vertices);
+            triangles = polygonTriangles(face.vertices, storage.vertices);
+            geometry = polygonGeometry(triangles, storage.vertices);
         }
-        if (!(norm(area) > 0.0) || !isFinite(area)) {
+        if (!(norm(geometry.area_vector) > 0.0) || !isFinite(geometry.area_vector))
             throw std::invalid_argument("polyhedral face has zero area");
-        }
-        auto [centre, area_size] = polygonGeometry(face.vertices, mesh.m_storage.vertices);
+        const auto add_to_cell = [&](Index cell, Index sign) {
+            const Index pos = cursor[cell]++;
+            storage.cell_face_ids[pos] = static_cast<Index>(input_face);
+            storage.cell_face_signs[pos] = sign;
+            accumulateCellGeometry(triangles, storage.vertices, cell_point_sums[cell], sign,
+                                   storage.cell_volumes[cell], storage.cell_centres[cell]);
+        };
+        add_to_cell(face.owner, 1);
+        if (face.neighbour != invalid_index)
+            add_to_cell(face.neighbour, -1);
         for (Index vertex : face.vertices)
             mesh.m_storage.face_point_ids.push_back(vertex);
         mesh.m_storage.face_point_offsets.push_back(
@@ -534,57 +535,55 @@ Mesh Mesh::polyhedral(std::vector<Vec3> vertices, std::vector<PolyhedralFaceSpec
         mesh.m_storage.face_owner.push_back(face.owner);
         mesh.m_storage.face_neighbour.push_back(face.neighbour);
         mesh.m_storage.face_patch.push_back(face.patch);
-        mesh.m_storage.face_centres.push_back(centre);
-        mesh.m_storage.face_area_vectors.push_back(area);
-        mesh.m_storage.face_areas.push_back(area_size);
-        mesh.m_storage.face_normals.push_back(area / area_size);
-        mesh.m_storage.face_owner_weights.push_back(1.0);
-        mesh.m_storage.face_non_orthogonal.push_back({});
-        mesh.m_storage.face_skewness.push_back({});
-        mesh.m_storage.face_orthogonal_coefficients.push_back(0.0);
+        storage.face_centres.push_back(geometry.centre);
+        storage.face_area_vectors.push_back(geometry.area_vector);
+        storage.face_areas.push_back(geometry.area);
+        storage.face_normals.push_back(geometry.area_vector / geometry.area);
+        storage.face_owner_weights[input_face] = 1.0;
         if (face.patch != invalid_index) {
-            mesh.m_storage.patches[static_cast<std::size_t>(face.patch)].faces.push_back(
+            storage.boundary_slot[input_face] = storage.boundary_count++;
+            storage.patches[face.patch].faces.push_back(
                 static_cast<Index>(input_face));
         }
     }
 
-    mesh.m_storage.cell_face_offsets.push_back(0);
+    storage.cell_vertex_offsets.reserve(cell_count + 1U);
+    storage.cell_neighbour_offsets.reserve(cell_count + 1U);
+    storage.cell_neighbour_ids.reserve(incidence_count);
+    storage.cell_vertex_ids.reserve(incidence_count);
+    storage.cell_neighbour_offsets.push_back(0);
+    storage.cell_vertex_offsets.push_back(0);
+    // Preserve the sorted, duplicate-free connectivity of split and concave
+    // faces without allocating a tree node per vertex and neighbour.
+    std::vector<Index> neighbours, vertices_of_cell;
+    const auto append_unique = [](std::vector<Index>& row, MeshStorage<Index>& ids,
+                                  MeshStorage<Index>& row_offsets) {
+        std::sort(row.begin(), row.end());
+        auto last = std::unique(row.begin(), row.end());
+        for (auto it = row.begin(); it != last; ++it)
+            ids.push_back(*it);
+        if (ids.size() > std::numeric_limits<Index>::max())
+            throw std::invalid_argument("polyhedral connectivity exceeds 32-bit indexing");
+        row_offsets.push_back(static_cast<Index>(ids.size()));
+        row.clear();
+    };
     for (Index cell = 0; cell < cell_count; ++cell) {
-        for (std::size_t i = 0; i < cell_faces[static_cast<std::size_t>(cell)].size(); ++i) {
-            mesh.m_storage.cell_face_ids.push_back(cell_faces[static_cast<std::size_t>(cell)][i]);
-            mesh.m_storage.cell_face_signs.push_back(cell_signs[static_cast<std::size_t>(cell)][i]);
-        }
-        mesh.m_storage.cell_face_offsets.push_back(
-            static_cast<Index>(mesh.m_storage.cell_face_ids.size()));
-        for (Index neighbour : cell_neighbours[static_cast<std::size_t>(cell)]) {
-            mesh.m_storage.cell_neighbour_ids.push_back(neighbour);
-        }
-        if (mesh.m_storage.cell_neighbour_offsets.empty()) {
-            mesh.m_storage.cell_neighbour_offsets.push_back(0);
-        }
-        mesh.m_storage.cell_neighbour_offsets.push_back(
-            static_cast<Index>(mesh.m_storage.cell_neighbour_ids.size()));
-    }
-
-    mesh.m_storage.cell_vertex_offsets.clear();
-    mesh.m_storage.cell_vertex_ids.clear();
-    mesh.m_storage.cell_vertex_offsets.push_back(0);
-    for (Index cell = 0; cell < cell_count; ++cell) {
-        std::set<Index> unique;
         for (Index face : mesh.cellFaces(cell)) {
-            for (Index vertex : mesh.facePoints(face))
-                unique.insert(vertex);
+            const auto points = mesh.facePoints(face);
+            vertices_of_cell.insert(vertices_of_cell.end(), points.begin(), points.end());
+            const auto other = storage.face_owner[face] == cell ?
+                storage.face_neighbour[face] : storage.face_owner[face];
+            if (other != invalid_index)
+                neighbours.push_back(other);
         }
-        for (Index vertex : unique)
-            mesh.m_storage.cell_vertex_ids.push_back(vertex);
-        mesh.m_storage.cell_vertex_offsets.push_back(
-            static_cast<Index>(mesh.m_storage.cell_vertex_ids.size()));
+        append_unique(neighbours, storage.cell_neighbour_ids, storage.cell_neighbour_offsets);
+        append_unique(vertices_of_cell, storage.cell_vertex_ids, storage.cell_vertex_offsets);
+        const double volume = storage.cell_volumes[cell];
+        if (!(volume > 0.0) || !std::isfinite(volume))
+            throw std::invalid_argument("polyhedral cell has non-positive signed volume");
+        storage.cell_inverse_volumes[cell] = 1.0 / volume;
+        storage.cell_centres[cell] = storage.cell_centres[cell] / volume;
     }
-
-    mesh.m_storage.cell_centres.resize(static_cast<std::size_t>(cell_count));
-    mesh.m_storage.cell_volumes.resize(static_cast<std::size_t>(cell_count));
-    mesh.m_storage.cell_inverse_volumes.resize(static_cast<std::size_t>(cell_count));
-    computeCellGeometry(mesh, cell_count, cell_point_sums, cell_point_counts, cell_faces);
     computeFaceInterpolationGeometry(mesh);
 
     std::vector<Index> cell_ids(static_cast<std::size_t>(cell_count));

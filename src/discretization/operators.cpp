@@ -117,6 +117,12 @@ double integratedNormalGradient(const ScalarField& scalar, const VectorField& sc
     const Mesh& mesh = scalar.mesh();
     requireField(scalar, mesh, FieldLocation::Cell, "scalar");
     requireField(scalar_gradient, mesh, FieldLocation::Cell, "scalar gradient");
+    return scalarNormalFlux(scalar, &scalar_gradient, face, method);
+}
+
+double detail::operators::scalarNormalFlux(const ScalarField& scalar, const VectorField* gradient,
+                                            Index face, DiffusionMethod method) {
+    const Mesh& mesh = scalar.mesh();
     const auto f = static_cast<std::size_t>(face);
     const Index owner = detail::meshData(mesh).face_owner.at(f);
     const Index neighbour = detail::meshData(mesh).face_neighbour[f];
@@ -127,8 +133,8 @@ double integratedNormalGradient(const ScalarField& scalar, const VectorField& sc
         if (!correctedDiffusion(method))
             return orthogonal;
         const double weight = ownerWeight(mesh, face);
-        const Vec3 face_gradient = weight * detail::fieldData(scalar_gradient)[owner] +
-                                   (1.0 - weight) * detail::fieldData(scalar_gradient)[neighbour];
+        const Vec3 face_gradient = weight * detail::fieldData(*gradient)[owner] +
+                                   (1.0 - weight) * detail::fieldData(*gradient)[neighbour];
         return orthogonal + limitNonOrthogonalCorrection(
                                 orthogonal,
                                 dot(detail::meshData(mesh).face_non_orthogonal[f], face_gradient),
@@ -148,7 +154,7 @@ double integratedNormalGradient(const ScalarField& scalar, const VectorField& sc
                ? orthogonal +
                      limitNonOrthogonalCorrection(orthogonal,
                                                   dot(detail::meshData(mesh).face_non_orthogonal[f],
-                                                      detail::fieldData(scalar_gradient)[owner]),
+                                                      detail::fieldData(*gradient)[owner]),
                                                   method)
                : orthogonal;
 }
@@ -158,6 +164,12 @@ Vec3 integratedNormalGradient(const VectorField& vector, const TensorField& vect
     const Mesh& mesh = vector.mesh();
     requireField(vector, mesh, FieldLocation::Cell, "vector");
     requireField(vector_gradient, mesh, FieldLocation::Cell, "vector gradient");
+    return vectorNormalFlux(vector, vector_gradient, face, method);
+}
+
+Vec3 detail::operators::vectorNormalFlux(const VectorField& vector, const TensorField& vector_gradient,
+                                         Index face, DiffusionMethod method) {
+    const Mesh& mesh = vector.mesh();
     const auto f = static_cast<std::size_t>(face);
     const Index owner = detail::meshData(mesh).face_owner.at(f);
     const Index neighbour = detail::meshData(mesh).face_neighbour[f];
@@ -263,7 +275,7 @@ void diffusionFlux(const ScalarField& face_diffusivity, const ScalarField& scala
             throw std::invalid_argument("face diffusivity must be non-negative and finite");
         }
         detail::fieldData(face_flux)[face] =
-            diffusivity * integratedNormalGradient(scalar, scalar_gradient, face, diffusion_method);
+            diffusivity * scalarNormalFlux(scalar, &scalar_gradient, face, diffusion_method);
     }
 }
 
@@ -403,7 +415,7 @@ void laplacianImpl(const ScalarField& scalar, ScalarField& result, double consta
                 (detail::fieldData(scalar)[neighbour] - detail::fieldData(scalar)[owner]);
             if (correctedDiffusion(diffusion_method)) {
                 integrated_flux =
-                    integratedNormalGradient(scalar, *cell_gradient, face, diffusion_method);
+                    scalarNormalFlux(scalar, &*cell_gradient, face, diffusion_method);
             }
         } else {
             const auto& condition = detail::FieldAccess::condition(scalar, face);
@@ -413,7 +425,7 @@ void laplacianImpl(const ScalarField& scalar, ScalarField& result, double consta
                     (boundaryFaceValue(scalar, face, -1.0) - detail::fieldData(scalar)[owner]);
                 if (correctedDiffusion(diffusion_method)) {
                     integrated_flux =
-                        integratedNormalGradient(scalar, *cell_gradient, face, diffusion_method);
+                        scalarNormalFlux(scalar, &*cell_gradient, face, diffusion_method);
                 }
             } else if (condition.type == BoundaryType::FixedGradient) {
                 integrated_flux = condition.value * detail::meshData(mesh).face_areas[f];

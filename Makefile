@@ -255,6 +255,9 @@ test-piso-coupling: $(BUILD)/babelsim-solve $(BUILD)/physics_contract_test
 	TMPDIR=/tmp mpirun -np 4 $(BUILD)/physics_contract_test
 	python3 tests/piso_coupling_test.py --solver $(BUILD)/babelsim-solve
 
+test-simple-correctors: $(BUILD)/babelsim-solve
+	python3 tests/simple_corrector_test.py --solver $(BUILD)/babelsim-solve
+
 test-rans: $(BUILD)/babelsim-solve $(BUILD)/rans_equations_test
 	python3 tests/rans_validation_test.py --solver $(BUILD)/babelsim-solve \
 		--equations $(BUILD)/rans_equations_test
@@ -276,6 +279,7 @@ test-full:
 	$(MAKE) test-backend
 	$(MAKE) test-case-templates
 	$(MAKE) test-piso-coupling
+	$(MAKE) test-simple-correctors
 	$(MAKE) test-rans
 	$(MAKE) test-scalar-time
 	$(MAKE) test-simple-parallel
@@ -353,7 +357,7 @@ validate: test validate-cavity validate-poiseuille
 clean:
 	python3 dependencies/build_petsc.py $(PETSC_BUILD_ARGS) --clean
 
-.PHONY: all petsc petsc-check debug test test-full test-backend test-environment test-piso-coupling test-architecture test-external test-workflow test-rans test-scalar-time test-case-templates test-simple-parallel test-mpi test-mpi-heat test-mpi-poiseuille postprocess-mpi-poiseuille \
+.PHONY: all petsc petsc-check debug test test-full test-backend test-environment test-piso-coupling test-simple-correctors test-architecture test-external test-workflow test-rans test-scalar-time test-case-templates test-simple-parallel test-mpi test-mpi-heat test-mpi-poiseuille postprocess-mpi-poiseuille \
 	validate validate-cavity validate-poiseuille clean
 
 -include $(OBJECTS:.o=.d) $(SOLVER_OBJECTS:.o=.d)

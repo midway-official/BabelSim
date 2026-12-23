@@ -1,6 +1,7 @@
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
 #include "babelsim/field_io.h"
+#include "io/numeric_input.h"
 
 #include "babelsim/config.h"
 
@@ -119,23 +120,23 @@ Tensor3 readValue<Tensor3>(Reader& input) {
 }
 
 template <typename T>
-bool readDataValue(std::istringstream& row, T& value);
+bool readDataValue(detail::NumericInput& row, T& value);
 
 template <>
-bool readDataValue<double>(std::istringstream& row, double& value) {
-    return static_cast<bool>(row >> value);
+bool readDataValue<double>(detail::NumericInput& row, double& value) {
+    return row.number(value);
 }
 
 template <>
-bool readDataValue<Vec3>(std::istringstream& row, Vec3& value) {
-    return static_cast<bool>(row >> value.x >> value.y >> value.z);
+bool readDataValue<Vec3>(detail::NumericInput& row, Vec3& value) {
+    return row.number(value.x) && row.number(value.y) && row.number(value.z);
 }
 
 template <>
-bool readDataValue<Tensor3>(std::istringstream& row, Tensor3& value) {
+bool readDataValue<Tensor3>(detail::NumericInput& row, Tensor3& value) {
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j)
-            if (!(row >> value[i][j]))
+            if (!row.number(value[i][j]))
                 return false;
     return true;
 }
@@ -198,15 +199,15 @@ void readNonuniformCellValues(const std::filesystem::path& data_path, Field<T>& 
             if (line.empty())
                 continue;
             std::replace(line.begin(), line.end(), ',', ' ');
-            std::istringstream row(line);
+            detail::NumericInput row(line);
             Index global_id = invalid_index;
             double x = 0.0, y = 0.0, z = 0.0;
             T value{};
-            if (!(row >> global_id >> x >> y >> z) || !readDataValue(row, value))
+            if (!row.number(global_id) || !row.number(x) || !row.number(y) || !row.number(z) ||
+                !readDataValue(row, value))
                 throw std::runtime_error("invalid restart field row in " + csv_path.string() + ":" +
                                          std::to_string(line_number));
-            std::string trailing;
-            if (row >> trailing)
+            if (!row.empty())
                 throw std::runtime_error("unexpected data after restart field value in " +
                                          csv_path.string() + ":" + std::to_string(line_number));
             store(global_id, value, csv_path, line_number);
@@ -244,17 +245,15 @@ void readNonuniformCellValues(const std::filesystem::path& data_path, Field<T>& 
             const std::size_t comment = text.find('#');
             if (comment != std::string::npos)
                 text.resize(comment);
-            std::istringstream row(text);
+            detail::NumericInput row(text);
             Index global_id = invalid_index;
-            if (!(row >> global_id))
-                continue;
+            if (row.empty()) continue;
             T value{};
-            if (!readDataValue(row, value)) {
+            if (!row.number(global_id) || !readDataValue(row, value)) {
                 throw std::runtime_error("invalid field value in " + data_path.string() + ":" +
                                          std::to_string(line_number));
             }
-            std::string trailing;
-            if (row >> trailing) {
+            if (!row.empty()) {
                 throw std::runtime_error("unexpected data after field value in " +
                                          data_path.string() + ":" + std::to_string(line_number));
             }

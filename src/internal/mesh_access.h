@@ -1,9 +1,50 @@
 #pragma once
 
 #include "babelsim/mesh.h"
+#include <algorithm>
 #include <mutex>
 
 namespace babelsim::detail {
+
+// File-order partitions already have strictly increasing IDs. Only a
+// reordered partition needs scratch space, bounded by its local size.
+template<class Range>
+bool uniqueMeshIds(const Range& ids) {
+    if (std::is_sorted(ids.begin(), ids.end()))
+        return std::adjacent_find(ids.begin(), ids.end()) == ids.end();
+    std::vector<Index> sorted(ids.begin(), ids.end());
+    std::sort(sorted.begin(), sorted.end());
+    return std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+}
+
+// Mesh::polyhedral and partition finalization validate connectivity and
+// ownership. Consumers only need to reject empty or moved-from storage.
+void requireFinalizedMesh(const Mesh& mesh);
+
+// Partitioning preserves global order. Reordered meshes use a local sorted
+// index instead of allocating one tree node per entity for every halo plan.
+class LocalIndex {
+public:
+    explicit LocalIndex(const MeshStorage<Index>& ids) : ids_(ids) {
+        if (std::is_sorted(ids.begin(), ids.end())) return;
+        sorted_.reserve(ids.size());
+        for (std::size_t i = 0; i < ids.size(); ++i)
+            sorted_.emplace_back(ids[i], static_cast<Index>(i));
+        std::sort(sorted_.begin(), sorted_.end());
+    }
+    Index find(Index id) const {
+        if (sorted_.empty()) {
+            auto it = std::lower_bound(ids_.begin(), ids_.end(), id);
+            return it == ids_.end() || *it != id ? invalid_index
+                                                  : static_cast<Index>(it - ids_.begin());
+        }
+        auto it = std::lower_bound(sorted_.begin(), sorted_.end(), std::make_pair(id, Index{0}));
+        return it == sorted_.end() || it->first != id ? invalid_index : it->second;
+    }
+private:
+    const MeshStorage<Index>& ids_;
+    std::vector<std::pair<Index, Index>> sorted_;
+};
 
 struct LeastSquaresGeometry;
 struct LeastSquaresCache {

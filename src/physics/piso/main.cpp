@@ -146,7 +146,7 @@ SolverResult runPiso(Case& problem) {
         for (int correction = 0; correction < initialPressureSolves; ++correction) {
             potentialEquation.reset();
             equ::laplacian(potentialEquation, 1.0, -1, "diffusion");
-            equ::source(potentialEquation, -initialImbalance);
+            equ::source(potentialEquation, initialImbalance, -1.0);
             potentialEquation.anchorIfNeeded(0.0);
             const auto initialSolve = equ::solve(potentialEquation);
             if (!diagnostics::all(initialSolve.converged())) return SolverResult::numericalFailure();
@@ -206,7 +206,7 @@ SolverResult runPiso(Case& problem) {
             equ::ddt(momentumEquation, fluid.density, U_old);
             momentumEquation.convection(phi, fluid.density);
             momentumEquation.diffusion(muEff);
-            equ::source(momentumEquation, -pressureGradient);
+            equ::source(momentumEquation, pressureGradient, -1.0);
             if (turbulence)
                 equ::source(momentumEquation, math::div(
                 turbulence.deviatoricStressRemainder(U), momentumEquation.options()));
@@ -226,7 +226,9 @@ SolverResult runPiso(Case& problem) {
             const auto& pressureFaces = consistent ? consistent->faces : rAUf;
             // Integrated non-pressure RHS of the frozen momentum equation.
             // Relaxation changes aP and b; the pressure source remains -V grad(p).
-            const auto nonPressureRhs = momentumEquation.rhs() + V * pressureGradient;
+            auto nonPressureRhs = momentumEquation.rhs();
+            nonPressureRhs.useCalculatedBoundary();
+            nonPressureRhs.addProduct(1.0, V, pressureGradient);
             const auto velocitySolve = equ::solve(momentumEquation);
             if (!diagnostics::all(velocitySolve.healthy())) return SolverResult::numericalFailure();
 

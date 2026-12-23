@@ -1,4 +1,5 @@
 #include "babelsim/mesh_io.h"
+#include "io/numeric_input.h"
 
 #include <cmath>
 #include <fstream>
@@ -14,21 +15,49 @@ namespace {
     throw std::runtime_error("invalid BabelSim mesh file " + path.string() + ": " + message);
 }
 
-template <typename T>
-T read(std::istream& input, const std::filesystem::path& path, const char* what) {
-    T value{};
-    if (!(input >> value))
-        invalidFile(path, std::string("missing ") + what);
-    return value;
-}
-
-Index count(std::istream& input, const std::filesystem::path& path, const char* what) {
-    const Index value = read<Index>(input, path, what);
-    if (value <= 0 || value == std::numeric_limits<Index>::max()) {
-        invalidFile(path, std::string(what) + " must be positive");
+class MeshInput {
+public:
+    explicit MeshInput(const std::filesystem::path& path) : file_(path), path_(path) {
+        if (!file_)
+            throw std::runtime_error("cannot open BabelSim mesh file: " + path.string());
     }
-    return value;
-}
+
+    bool more() {
+        while (row_.empty()) {
+            if (!std::getline(file_, line_)) {
+                if (file_.bad()) invalidFile(path_, "error reading data");
+                return false;
+            }
+            row_ = detail::NumericInput(line_);
+        }
+        return true;
+    }
+
+    template<class T>
+    T read(const char* what) {
+        if (!more()) invalidFile(path_, std::string("missing ") + what);
+        if constexpr (std::is_same_v<T, std::string>) {
+            return std::string(row_.word());
+        } else {
+            T value{};
+            if (!row_.number(value)) invalidFile(path_, std::string("invalid ") + what);
+            return value;
+        }
+    }
+
+    Index count(const char* what) {
+        const Index value = read<Index>(what);
+        if (value <= 0 || value == std::numeric_limits<Index>::max())
+            invalidFile(path_, std::string(what) + " must be positive");
+        return value;
+    }
+
+private:
+    std::ifstream file_;
+    const std::filesystem::path& path_;
+    std::string line_;
+    detail::NumericInput row_;
+};
 
 PatchKind patchKind(const std::string& name, const std::filesystem::path& path) {
     if (name == "generic")
@@ -49,71 +78,67 @@ PatchKind patchKind(const std::string& name, const std::filesystem::path& path) 
 } // namespace
 
 Mesh readMeshFile(const std::filesystem::path& path) {
-    std::ifstream input(path);
-    if (!input)
-        throw std::runtime_error("cannot open BabelSim mesh file: " + path.string());
-
-    const std::string magic = read<std::string>(input, path, "file header");
-    const int version = read<int>(input, path, "format version");
+    MeshInput input(path);
+    const std::string magic = input.read<std::string>("file header");
+    const int version = input.read<int>("format version");
     if (magic != "BABELSIM_MESH" || version != 3) {
         invalidFile(path, "only BABELSIM_MESH version 3 is supported");
     }
-    if (read<std::string>(input, path, "vertices keyword") != "vertices") {
+    if (input.read<std::string>("vertices keyword") != "vertices") {
         invalidFile(path, "expected vertices");
     }
-    const Index vertex_count = count(input, path, "vertex count");
+    const Index vertex_count = input.count("vertex count");
     std::vector<Vec3> vertices(static_cast<std::size_t>(vertex_count));
     for (Vec3& vertex : vertices) {
-        vertex = {read<double>(input, path, "vertex x"), read<double>(input, path, "vertex y"),
-                  read<double>(input, path, "vertex z")};
+        vertex = {input.read<double>("vertex x"), input.read<double>("vertex y"),
+                  input.read<double>("vertex z")};
         if (!isFinite(vertex))
             invalidFile(path, "vertex must be finite");
     }
 
-    if (read<std::string>(input, path, "faces keyword") != "faces") {
+    if (input.read<std::string>("faces keyword") != "faces") {
         invalidFile(path, "expected faces");
     }
-    const Index face_count = count(input, path, "face count");
+    const Index face_count = input.count("face count");
     std::vector<PolyhedralFaceSpec> faces;
     faces.reserve(static_cast<std::size_t>(face_count));
     for (Index face = 0; face < face_count; ++face) {
-        if (read<std::string>(input, path, "face keyword") != "face") {
+        if (input.read<std::string>("face keyword") != "face") {
             invalidFile(path, "expected face");
         }
-        const Index vertex_count_face = count(input, path, "face vertex count");
+        const Index vertex_count_face = input.count("face vertex count");
         PolyhedralFaceSpec specification;
-        specification.owner = read<Index>(input, path, "face owner");
-        specification.neighbour = read<Index>(input, path, "face neighbour");
-        specification.patch = read<Index>(input, path, "face patch");
+        specification.owner = input.read<Index>("face owner");
+        specification.neighbour = input.read<Index>("face neighbour");
+        specification.patch = input.read<Index>("face patch");
         specification.vertices.resize(static_cast<std::size_t>(vertex_count_face));
         for (Index& vertex : specification.vertices) {
-            vertex = read<Index>(input, path, "face vertex index");
+            vertex = input.read<Index>("face vertex index");
         }
         faces.push_back(std::move(specification));
     }
 
-    if (read<std::string>(input, path, "patches keyword") != "patches") {
+    if (input.read<std::string>("patches keyword") != "patches") {
         invalidFile(path, "expected patches");
     }
-    const Index patch_count = count(input, path, "patch count");
+    const Index patch_count = input.count("patch count");
     std::vector<PatchSpec> patches;
     patches.reserve(static_cast<std::size_t>(patch_count));
     for (Index patch = 0; patch < patch_count; ++patch) {
-        if (read<std::string>(input, path, "patch keyword") != "patch") {
+        if (input.read<std::string>("patch keyword") != "patch") {
             invalidFile(path, "expected patch");
         }
-        const std::string name = read<std::string>(input, path, "patch name");
-        const PatchKind kind = patchKind(read<std::string>(input, path, "patch kind"), path);
+        const std::string name = input.read<std::string>("patch name");
+        const PatchKind kind = patchKind(input.read<std::string>("patch kind"), path);
         if (name.empty())
             invalidFile(path, "patch name must not be empty");
         patches.push_back({name, kind});
     }
-    const std::string end = read<std::string>(input, path, "end marker");
+    const std::string end = input.read<std::string>("end marker");
     if (end != "end")
         invalidFile(path, "expected end");
-    std::string trailing;
-    if (input >> trailing)
-        invalidFile(path, "unexpected trailing token " + trailing);
+    if (input.more())
+        invalidFile(path, "unexpected trailing token " + input.read<std::string>("token"));
 
     try {
         return Mesh::polyhedral(std::move(vertices), std::move(faces), std::move(patches));

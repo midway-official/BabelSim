@@ -3,29 +3,28 @@
 namespace babelsim::equ {
 
 namespace {
-// Freeze the actual explicit flux, including any limiter evaluated at assembly.
-// A frozen gradient alone is insufficient when the limiter also depends on x.
-ScalarField diffusionCorrection(const ScalarField& diffusivity, const ScalarField& field,
-                                const VectorField* reconstructed_gradient,
-                                DiffusionMethod diffusionMethod) {
-    ScalarField correction(field.mesh(), FieldLocation::Face, "equ.frozenCorrection");
-    if (diffusionMethod == DiffusionMethod::Orthogonal)
-        return correction;
-    if (!reconstructed_gradient)
-        throw std::logic_error("corrected diffusion requires a reconstructed gradient");
-    diffusionFlux(diffusivity, field, *reconstructed_gradient, correction, diffusionMethod);
-    ScalarField orthogonal(field.mesh(), FieldLocation::Face, "equ.orthogonalFlux");
-    diffusionFlux(diffusivity, field, *reconstructed_gradient, orthogonal,
-                  DiffusionMethod::Orthogonal);
-    correction -= orthogonal;
-    return correction;
-}
-ScalarField frozenDiffusionFlux(const ScalarField& coefficient, const ScalarField& iterate,
-                                const ScalarField& correction, const VectorField& unusedGradient) {
-    ScalarField flux(iterate.mesh(), FieldLocation::Face, "equ.diffusionFluxTerm");
-    diffusionFlux(coefficient, iterate, unusedGradient, flux, DiffusionMethod::Orthogonal);
-    flux += correction;
-    return flux;
+// Recover on faces touching owned cells. The backend distributes the final
+// flux to the remaining copies. A general equation keeps an assembly-time
+// snapshot; a repeated pressure solve already froze its correction in the RHS.
+void addFrozenFlux(ScalarField& result, double factor, const ScalarField& coefficient,
+                   const ScalarField& solution, const ScalarField* explicit_flux,
+                   const ScalarField* iterate = nullptr, const VectorField* gradient = nullptr,
+                   DiffusionMethod method = DiffusionMethod::Orthogonal) {
+    const auto* gamma = impl::fieldData(coefficient);
+    auto* flux = impl::fieldData(result);
+    if (method != DiffusionMethod::Orthogonal && (!iterate || !gradient))
+        throw std::logic_error("corrected diffusion requires a frozen iterate and gradient");
+    for (Index f : impl::meshData(solution.mesh()).owned_faces) {
+        const auto orthogonal = DiffusionMethod::Orthogonal;
+        double correction = 0.0;
+        if (method != orthogonal) {
+            correction = gamma[f] * impl::operators::scalarNormalFlux(*iterate, gradient, f, method)
+                       - gamma[f] * impl::operators::scalarNormalFlux(*iterate, nullptr, f, orthogonal);
+        }
+        if (explicit_flux) correction += impl::fieldData(*explicit_flux)[f];
+        const double normal = impl::operators::scalarNormalFlux(solution, nullptr, f, orthogonal);
+        flux[f] += factor * (gamma[f] * normal + correction);
+    }
 }
 
 // Constant and interpolated diffusivities use the same gradient, assembly
@@ -40,7 +39,7 @@ void assembleDiffusion(Equation<T>& equation, const Coefficient& coefficient, do
     if constexpr (std::is_same_v<T, double>) {
         if (*options.diffusion != DiffusionMethod::Orthogonal) {
             if constexpr (std::is_same_v<Coefficient, ScalarField>) {
-                // Flux recovery also reads ghost faces.
+                // Validate the complete synchronized coefficient snapshot.
                 for (double value : impl::fieldValues(coefficient))
                     if (value < 0.0 || !std::isfinite(value))
                         throw std::invalid_argument(
@@ -217,25 +216,16 @@ ScalarField faceFlux(const Equation<double>& equation, const ScalarField& soluti
     const auto& equation_state = equationState(equation);
     requireCellField(solution, equation_state.unknown->mesh());
     ScalarField result(solution.mesh(), FieldLocation::Face, "equ.diffusionFlux");
-    // Orthogonal flux ignores this gradient; the explicit part is already frozen.
-    const VectorField unusedGradient(solution.mesh(), FieldLocation::Cell);
     for (const auto& contribution : equation_state.diffusion) {
         const auto& snapshot = *contribution.snapshot;
         auto value = snapshot.iterate;
         value = solution; // keep the assembled boundary constraints
         backend().synchronize(value);
-        // Only consumers of a face flux need this second evaluation. The
-        // gradient, limiter inputs and boundary conditions are assembly-time
-        // snapshots, independent of subsequent solves or field changes.
-        auto correction =
-            diffusionCorrection(snapshot.coefficient, snapshot.iterate,
-                                snapshot.gradient ? &*snapshot.gradient : nullptr, snapshot.method);
-        if (snapshot.tangential) correction += *snapshot.tangential;
-        const auto increment =
-            frozenDiffusionFlux(snapshot.coefficient, value, correction, unusedGradient);
-        result.addScaled(contribution.factor, increment);
+        addFrozenFlux(result, contribution.factor, snapshot.coefficient, value,
+                      snapshot.tangential ? &*snapshot.tangential : nullptr, &snapshot.iterate,
+                      snapshot.gradient ? &*snapshot.gradient : nullptr, snapshot.method);
     }
-    backend().synchronize(result);
+    backend().synchronizeUpdated(result);
     return result;
 }
 
@@ -246,6 +236,7 @@ ScalarDiffusion::ScalarDiffusion(ScalarField& unknown, const EquationControl& co
 void ScalarDiffusion::assemble(const ScalarField& faceCoefficient,
                                std::optional<double> reference) {
     equation_.reset();
+    solved_ = false;
     correction_.reset();
     auto& state = equationState(equation_);
     auto& matrix = state.coefficients;
@@ -256,6 +247,12 @@ void ScalarDiffusion::assemble(const ScalarField& faceCoefficient,
     iterate_.emplace(*state.unknown);
     referenceCell_ = invalid_index;
     addDiffusion(matrix, *coefficient_, *iterate_, *options_.gradient, DiffusionMethod::Orthogonal);
+    // Orthogonal diffusion has no iterate-dependent source. Keep the fixed
+    // boundary contribution separately from the reference and each new RHS.
+    if (*options_.diffusion == DiffusionMethod::Orthogonal)
+        boundaryRhs_ = matrix.source;
+    else
+        correction_.emplace(iterate_->mesh(), FieldLocation::Face, "equ.frozenCorrection");
     if (reference) {
         requireFinite(*reference);
         if (hasConstantNullMode(matrix)) {
@@ -272,12 +269,14 @@ SolveResult ScalarDiffusion::solve(const ScalarField& source, const LinearSolver
     auto& state = equationState(equation_);
     if (!state.coefficients.immutable_matrix)
         throw std::logic_error("assemble scalar diffusion before solving");
-    correction_.reset();
-    *iterate_ = *state.unknown; // preserve the assembled boundary constraints
-    backend().synchronize(*iterate_);
-    std::optional<VectorField> gradientWorkspace;
-    const VectorField* correctionGradient = nullptr;
-    if (*options_.diffusion != DiffusionMethod::Orthogonal) {
+    solved_ = false;
+    if (*options_.diffusion == DiffusionMethod::Orthogonal) {
+        state.coefficients.source = boundaryRhs_;
+    } else {
+        *iterate_ = *state.unknown; // preserve the assembled boundary constraints
+        backend().synchronize(*iterate_);
+        std::optional<VectorField> gradientWorkspace;
+        const VectorField* correctionGradient = nullptr;
         if (reconstructedGradient) {
             requireCellField(*reconstructedGradient, iterate_->mesh());
             backend().synchronize(*reconstructedGradient);
@@ -288,28 +287,24 @@ SolveResult ScalarDiffusion::solve(const ScalarField& source, const LinearSolver
             backend().synchronizeUpdated(*gradientWorkspace);
             correctionGradient = &*gradientWorkspace;
         }
+        refreshDiffusionRhs(state.coefficients, *coefficient_, *iterate_, correctionGradient,
+                            *options_.diffusion, *correction_);
     }
-    refreshDiffusionRhs(state.coefficients, *coefficient_, *iterate_, correctionGradient,
-                        *options_.diffusion);
     equ::source(equation_, source);
     if (referenceCell_ != invalid_index)
         state.coefficients.source[referenceCell_] += referenceRhs_;
-    auto correction =
-        diffusionCorrection(*coefficient_, *iterate_, correctionGradient, *options_.diffusion);
     const auto result = equ::solve(equation_, config);
-    correction_.emplace(std::move(correction));
+    solved_ = true;
     return result;
 }
 
 ScalarField ScalarDiffusion::faceFlux() {
-    if (!correction_)
+    if (!solved_)
         throw std::logic_error("solve scalar diffusion before recovering its face flux");
     *iterate_ = *equationState(equation_).unknown;
     backend().synchronize(*iterate_);
     ScalarField result(iterate_->mesh(), FieldLocation::Face, "equ.diffusionFlux");
-    const VectorField unusedGradient(iterate_->mesh(), FieldLocation::Cell);
-    result.addScaled(-1.0,
-                     frozenDiffusionFlux(*coefficient_, *iterate_, *correction_, unusedGradient));
+    addFrozenFlux(result, -1.0, *coefficient_, *iterate_, correction_ ? &*correction_ : nullptr);
     backend().synchronizeUpdated(result);
     return result;
 }

@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <climits>
 #include <limits>
-#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -26,7 +25,7 @@ PetscIndexMap::PetscIndexMap(const Mesh& mesh, const ParallelContext& parallel)
       m_local_size(checkedPetscIndex(static_cast<std::uint64_t>(ownedCellCount(mesh)),
                                      "local owned-cell count")),
       m_local_to_global(static_cast<std::size_t>(mesh.cellCount()), PetscInt{-1}) {
-    mesh.validate();
+    detail::requireFinalizedMesh(mesh);
     parallel.validate();
     std::vector<PetscInt> counts(static_cast<std::size_t>(parallel.size));
     if (parallel.size == 1) {
@@ -118,20 +117,13 @@ PetscIndexMap::PetscIndexMap(const Mesh& mesh, const ParallelContext& parallel)
                            parallel.communicator),
              "MPI_Alltoallv(PETSc ghost IDs)");
 
-    std::map<Index, PetscInt> owned_ids;
-    for (Index cell : meshData(mesh).owned_cells) {
-        if (!owned_ids
-                 .emplace(globalCellId(mesh, cell),
-                          m_local_to_global[static_cast<std::size_t>(cell)])
-                 .second)
-            throw std::logic_error("duplicate owned global cell ID in PETSc mapping");
-    }
+    const LocalIndex cells(meshData(mesh).cell_global_ids);
     std::vector<PetscInt> incoming_rows(incoming_total);
     for (std::size_t i = 0; i < incoming_ids.size(); ++i) {
-        const auto found = owned_ids.find(incoming_ids[i]);
-        if (found == owned_ids.end())
+        const Index cell = cells.find(incoming_ids[i]);
+        if (cell == invalid_index || !isOwned(mesh, cell))
             throw std::runtime_error("PETSc row request reached a rank that does not own the cell");
-        incoming_rows[i] = found->second;
+        incoming_rows[i] = m_local_to_global[cell];
     }
     std::vector<PetscInt> requested_rows(requests.size());
     checkMpi(MPI_Alltoallv(incoming_rows.empty() ? nullptr : incoming_rows.data(),

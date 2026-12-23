@@ -245,49 +245,32 @@ PartitionInput partitionInput(const Mesh& global, const std::vector<Index>& owne
         patches.push_back({global.patchName(patch), global.patchKind(patch)});
     }
     std::vector<Index> processor_patch(static_cast<std::size_t>(size), invalid_index);
-    std::vector<Index> face_patch(static_cast<std::size_t>(global.faceCount()), invalid_index);
-    for (Index face = 0; face < global.faceCount(); ++face) {
-        const Index owner = global.owner(face);
-        const Index neighbour = global.neighbour(face);
-        const bool owner_inside = source_to_local[static_cast<std::size_t>(owner)] != invalid_index;
-        const bool neighbour_inside =
-            neighbour != invalid_index &&
-            source_to_local[static_cast<std::size_t>(neighbour)] != invalid_index;
-        if (owner_inside == neighbour_inside)
-            continue;
-        if (neighbour == invalid_index) {
-            face_patch[static_cast<std::size_t>(face)] = detail::meshData(global).face_patch[face];
-        } else {
-            const Index outside = owner_inside ? neighbour : owner;
-            const Index remote = owners[static_cast<std::size_t>(outside)];
-            Index& patch = processor_patch[static_cast<std::size_t>(remote)];
-            if (patch == invalid_index) {
-                patch = static_cast<Index>(patches.size());
-                patches.push_back({"processor_" + std::to_string(remote), PatchKind::Processor});
-            }
-            face_patch[static_cast<std::size_t>(face)] = patch;
-        }
-    }
     std::vector<PolyhedralFaceSpec> local_faces;
     std::vector<Index> local_global_face_ids;
     std::vector<Index> local_face_owner_ranks;
+    local_faces.reserve(selected.size() * 3U);
+    local_global_face_ids.reserve(local_faces.capacity());
+    local_face_owner_ranks.reserve(local_faces.capacity());
+    // Assign processor patches on first encounter, in global face order.
     for (Index face = 0; face < global.faceCount(); ++face) {
-        const Index patch = face_patch[static_cast<std::size_t>(face)];
         const Index owner = global.owner(face);
         const Index neighbour = global.neighbour(face);
-        const bool attached =
-            source_to_local[static_cast<std::size_t>(owner)] != invalid_index ||
-            (neighbour != invalid_index &&
-             source_to_local[static_cast<std::size_t>(neighbour)] != invalid_index);
-        if (!attached)
-            continue;
-        const bool owner_inside = source_to_local[static_cast<std::size_t>(owner)] != invalid_index;
-        const Index local_owner = owner_inside
-                                      ? source_to_local[static_cast<std::size_t>(owner)]
-                                      : source_to_local[static_cast<std::size_t>(neighbour)];
+        const bool owner_inside = source_to_local[owner] != invalid_index;
         const bool neighbour_inside =
-            neighbour != invalid_index &&
-            source_to_local[static_cast<std::size_t>(neighbour)] != invalid_index;
+            neighbour != invalid_index && source_to_local[neighbour] != invalid_index;
+        if (!owner_inside && !neighbour_inside)
+            continue;
+        Index patch = global.boundaryPatch(face);
+        if (neighbour != invalid_index && owner_inside != neighbour_inside) {
+            const Index remote = owners[owner_inside ? neighbour : owner];
+            Index& slot = processor_patch[remote];
+            if (slot == invalid_index) {
+                slot = static_cast<Index>(patches.size());
+                patches.push_back({"processor_" + std::to_string(remote), PatchKind::Processor});
+            }
+            patch = slot;
+        }
+        const Index local_owner = source_to_local[owner_inside ? owner : neighbour];
         PolyhedralFaceSpec specification;
         specification.owner = local_owner;
         const bool both_inside = owner_inside && neighbour_inside;
@@ -301,7 +284,9 @@ PartitionInput partitionInput(const Mesh& global, const std::vector<Index>& owne
                                    " owner_inside=" + std::to_string(owner_inside) +
                                    " neighbour_inside=" + std::to_string(neighbour_inside));
         }
-        for (Index original : global.facePoints(face)) {
+        const auto points = global.facePoints(face);
+        specification.vertices.reserve(points.size());
+        for (Index original : points) {
             Index& mapped = vertex_to_local[static_cast<std::size_t>(original)];
             if (mapped == invalid_index) {
                 mapped = static_cast<Index>(vertices.size());
@@ -359,7 +344,7 @@ Mesh distributeMesh(const ParallelContext& parallel, Index ghost_layers,
     if (parallel.rank == 0) {
         try {
             detail::MeshAccess::replace(global, load_root());
-            global.validate();
+            detail::requireFinalizedMesh(global);
             owners = detail::partitionOwners(global, parallel.size);
         } catch (const std::exception& exception) {
             error = exception.what();

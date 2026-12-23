@@ -103,7 +103,7 @@ ScalarField offDiagonalSum(const Equation<Vec3>& equation) {
     const auto& coefficients = state.coefficients;
     ScalarField result(mesh, FieldLocation::Cell, "equ.offDiagonalSum");
     auto* values = impl::fieldData(result);
-    for (Index face = 0; face < mesh.faceCount(); ++face) {
+    for (Index face : impl::meshData(mesh).owned_faces) {
         const Index owner = mesh.owner(face), neighbour = mesh.neighbour(face);
         if (neighbour == invalid_index)
             continue;
@@ -112,7 +112,7 @@ ScalarField offDiagonalSum(const Equation<Vec3>& equation) {
         if (impl::isOwned(mesh, neighbour))
             values[neighbour] += coefficients.lower[face];
     }
-    backend().synchronize(result);
+    backend().synchronizeUpdated(result);
     return result;
 }
 
@@ -150,28 +150,23 @@ Index applyReference(ScalarDiscreteEquation& coefficients, Index global_cell, do
 
 bool hasConstantNullMode(const ScalarDiscreteEquation& coefficients) {
     const auto& mesh = *coefficients.mesh;
-    auto rowSum = coefficients.diagonal;
-    auto magnitude = coefficients.diagonal;
-    for (auto& v : magnitude)
-        v = std::abs(v);
-    for (Index f = 0; f < mesh.faceCount(); ++f) {
-        const Index o = mesh.owner(f), n = mesh.neighbour(f);
-        if (n == invalid_index)
-            continue;
-        if (impl::isOwned(mesh, o)) {
-            rowSum[o] += coefficients.upper[f];
-            magnitude[o] += std::abs(coefficients.upper[f]);
+    // Each CSR row follows the original face order. Test it in place,
+    // avoiding two full-cell scratch arrays and all writes to ghost rows.
+    bool constantMode = true;
+    for (Index i : impl::meshData(mesh).owned_cells) {
+        double sum = coefficients.diagonal[i], magnitude = std::abs(sum);
+        for (Index f : mesh.cellFaces(i)) {
+            if (mesh.boundaryFace(f)) continue;
+            const double value = mesh.owner(f) == i ? coefficients.upper[f] : coefficients.lower[f];
+            sum += value;
+            magnitude += std::abs(value);
         }
-        if (impl::isOwned(mesh, n)) {
-            rowSum[n] += coefficients.lower[f];
-            magnitude[n] += std::abs(coefficients.lower[f]);
+        if (!std::isfinite(sum) ||
+            !(std::abs(sum) <= 64 * std::numeric_limits<double>::epsilon() * magnitude)) {
+            constantMode = false;
+            break;
         }
     }
-    bool constantMode = true;
-    for (Index i : impl::meshData(mesh).owned_cells)
-        constantMode =
-            constantMode && std::isfinite(rowSum[i]) &&
-            std::abs(rowSum[i]) <= 64 * std::numeric_limits<double>::epsilon() * magnitude[i];
     return backend().all(constantMode);
 }
 

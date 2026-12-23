@@ -136,6 +136,7 @@ struct MeshPartitionInfo {
 struct Mesh {
 private:
     friend struct detail::MeshAccess;
+    template<typename> friend class Field;
     struct Storage {
         Index global_cell_count = 0;
         Index global_face_count = 0;
@@ -158,6 +159,9 @@ private:
         MeshStorage<Index> face_owner;
         MeshStorage<Index> face_neighbour;
         MeshStorage<Index> face_patch;
+        // Dense slots for calculated traces, shared by all cell fields.
+        MeshStorage<Index> boundary_slot;
+        Index boundary_count = 0;
         MeshStorage<Vec3> face_centres;
         MeshStorage<Vec3> face_area_vectors;
         MeshStorage<Vec3> face_normals;

@@ -5,21 +5,49 @@
 
 #include <algorithm>
 #include <limits>
-#include <map>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace babelsim {
+namespace {
+
+// Keep the component count constant in the inner gather/scatter loop for
+// standard fields. Raw buffers can still use another number of components.
+template<bool Pack>
+void copyHalo(double* values, double* buffer, const std::vector<Index>& indices,
+              std::size_t components) {
+    const auto transfer = [&](auto count) {
+        const std::size_t width = count;
+        for (std::size_t i = 0; i < indices.size(); ++i) {
+            double* entity = values + static_cast<std::size_t>(indices[i]) * width;
+            if constexpr (Pack)
+                std::copy_n(entity, width, buffer + i * width);
+            else
+                std::copy_n(buffer + i * width, width, entity);
+        }
+    };
+    switch (components) {
+    case 1: transfer(std::integral_constant<std::size_t, 1>{}); break;
+    case 3: transfer(std::integral_constant<std::size_t, 3>{}); break;
+    case 9: transfer(std::integral_constant<std::size_t, 9>{}); break;
+    default: transfer(components); break;
+    }
+}
+
+} // namespace
 
 // Plans translate global requests to local indices once during setup. begin/finish
 // reuse those plans and buffers; no mesh lookup or allocation is needed at steady size.
 HaloExchange::HaloExchange(const Mesh& mesh, ParallelContext parallel)
     : m_mesh(&mesh), m_parallel(parallel) {
     m_parallel.validate();
-    mesh.validate();
+    detail::requireFinalizedMesh(mesh);
     if (!m_parallel.distributed())
         return;
+    const auto& storage = detail::meshData(mesh);
+    const detail::LocalIndex cells(storage.cell_global_ids), facesIndex(storage.face_global_ids);
     const auto build = [&](ExchangePlan& plan, bool faces, bool first_layer) {
         std::vector<std::vector<Index>> requested_ids(static_cast<std::size_t>(m_parallel.size));
         std::vector<std::vector<Index>> requested_indices(
@@ -77,23 +105,18 @@ HaloExchange::HaloExchange(const Mesh& mesh, ParallelContext parallel)
                                        plan.send_counts.data(), plan.send_offsets.data(), MPI_INT,
                                        m_parallel.communicator),
                          "MPI_Alltoallv(halo requests)");
-        std::map<Index, Index> owned;
-        for (Index entity = 0; entity < count; ++entity) {
-            const bool owner = faces ? detail::faceOwnerRank(mesh, entity) == m_parallel.rank
-                                     : detail::isOwned(mesh, entity);
-            if (owner)
-                owned.emplace(faces ? detail::globalFaceId(mesh, entity)
-                                    : detail::globalCellId(mesh, entity),
-                              entity);
-        }
+        const auto& index = faces ? facesIndex : cells;
+        plan.send_indices.reserve(incoming_ids.size());
         for (Index id : incoming_ids) {
-            const auto local = owned.find(id);
-            if (local == owned.end()) {
+            const Index local = index.find(id);
+            if (local == invalid_index ||
+                (faces ? detail::faceOwnerRank(mesh, local) != m_parallel.rank
+                       : !detail::isOwned(mesh, local))) {
                 throw std::runtime_error(std::string("halo request is not owned by rank ") +
                                          std::to_string(m_parallel.rank) + " (entity=" +
                                          std::to_string(id) + (faces ? ",faces)" : ",cells)"));
             }
-            plan.send_indices.push_back(local->second);
+            plan.send_indices.push_back(local);
         }
     };
     build(m_cells, false, false);
@@ -202,17 +225,13 @@ void HaloExchange::begin(double* values, std::size_t components, ExchangePlan& p
     auto& layout = valueLayout(plan, components);
     const std::size_t send_size = plan.send_indices.size() * components;
     const std::size_t receive_size = plan.receive_indices.size() * components;
-    if (plan.send_buffer.capacity() < send_size)
-        plan.send_buffer.reserve(send_size);
-    if (plan.receive_buffer.capacity() < receive_size)
-        plan.receive_buffer.reserve(receive_size);
-    plan.send_buffer.resize(send_size);
-    plan.receive_buffer.resize(receive_size);
-    for (std::size_t index = 0; index < plan.send_indices.size(); ++index) {
-        const auto source =
-            values + static_cast<std::size_t>(plan.send_indices[index]) * components;
-        std::copy_n(source, components, plan.send_buffer.data() + index * components);
-    }
+    // Switching between scalar, vector and tensor exchanges must not
+    // keep clearing the tail of the two buffers. MPI uses layout counts.
+    if (plan.send_buffer.size() < send_size)
+        plan.send_buffer.resize(send_size);
+    if (plan.receive_buffer.size() < receive_size)
+        plan.receive_buffer.resize(receive_size);
+    copyHalo<true>(values, plan.send_buffer.data(), plan.send_indices, components);
     if (plan.graph_communicator != MPI_COMM_NULL) {
         detail::checkMpi(
             MPI_Ineighbor_alltoallv(
@@ -243,11 +262,7 @@ void HaloExchange::finish(double* values, std::size_t components, ExchangePlan& 
         throw std::logic_error("halo exchange finish does not match begin");
     }
     detail::checkMpi(MPI_Wait(&plan.request, MPI_STATUS_IGNORE), "MPI_Wait(halo values)");
-    for (std::size_t index = 0; index < plan.receive_indices.size(); ++index) {
-        const auto destination =
-            values + static_cast<std::size_t>(plan.receive_indices[index]) * components;
-        std::copy_n(plan.receive_buffer.data() + index * components, components, destination);
-    }
+    copyHalo<false>(values, plan.receive_buffer.data(), plan.receive_indices, components);
     plan.active = false;
     plan.active_components = 0;
     plan.active_values = nullptr;

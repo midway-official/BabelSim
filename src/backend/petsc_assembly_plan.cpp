@@ -8,7 +8,7 @@ namespace babelsim::detail {
 
 PetscAssemblyPlan::PetscAssemblyPlan(const Mesh& mesh, const PetscIndexMap& index_map)
     : m_mesh(&mesh), m_index_map(&index_map) {
-    mesh.validate();
+    detail::requireFinalizedMesh(mesh);
     const auto& data = meshData(mesh);
     std::size_t upper_count = 0, lower_count = 0;
     for (Index face : data.owned_faces) {

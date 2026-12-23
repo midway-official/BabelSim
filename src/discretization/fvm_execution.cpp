@@ -12,7 +12,7 @@ FvmExecution::FvmExecution(const Mesh& mesh, std::unique_ptr<ComputeBackend> bac
       gradient_workspace(mesh, FieldLocation::Cell, "grad"),
       face_coefficient_workspace(mesh, FieldLocation::Face, "faceCoefficient"),
       face_flux_workspace(mesh, FieldLocation::Face, "faceFlux") {
-    mesh.validate();
+    detail::requireFinalizedMesh(mesh);
     const auto layers = meshData(mesh).ghost_layers;
     if (layers != 0 && layers < 3)
         throw std::invalid_argument("FVM composite operators require ghostLayers >= 3");
@@ -63,7 +63,7 @@ void addFaceIncrement(const ScalarField& increment, ScalarField& target, double 
             continue;
         result[face] += factor * values[face];
     }
-    state.backend().synchronize(target);
+    state.backend().synchronizeUpdated(target);
 }
 
 } // namespace
@@ -200,7 +200,7 @@ void evaluate(ScalarConvection operation, ScalarField& result) {
     babelsim::convection(
         operation.flux, operation.field, result, operation.options.convection.value(),
         operation.options.interpolation.value(), operation.options.gradient.value());
-    state.backend().synchronize(result);
+    state.backend().synchronizeUpdated(result);
     FieldAccess::extrapolateTrace(result);
 }
 
@@ -217,7 +217,7 @@ void evaluate(VectorConvection operation, VectorField& result) {
     babelsim::convection(
         operation.flux, operation.field, result, operation.options.convection.value(),
         operation.options.interpolation.value(), operation.options.gradient.value());
-    state.backend().synchronize(result);
+    state.backend().synchronizeUpdated(result);
     FieldAccess::extrapolateTrace(result);
 }
 
@@ -251,7 +251,7 @@ void evaluate(ScalarReconstruction operation, ScalarField& result) {
     state.backend().synchronize(operation.field);
     state.backend().synchronize(operation.gradient);
     babelsim::reconstruct(operation.field, operation.gradient, result);
-    state.backend().synchronize(result);
+    state.backend().synchronizeUpdated(result);
 }
 
 void evaluate(VectorReconstruction operation, VectorField& result) {
@@ -262,7 +262,7 @@ void evaluate(VectorReconstruction operation, VectorField& result) {
     state.backend().synchronize(operation.field);
     state.backend().synchronize(operation.gradient);
     babelsim::reconstruct(operation.field, operation.gradient, result);
-    state.backend().synchronize(result);
+    state.backend().synchronizeUpdated(result);
 }
 
 void evaluate(ScalarLaplacian operation, ScalarField& result) {
@@ -291,7 +291,7 @@ void evaluate(ScalarLaplacian operation, ScalarField& result) {
                 operation.options.coefficientInterpolation.value_or(
                     operation.options.interpolation.value()),
                 operation.options.coefficientGradient.value_or(operation.options.gradient.value()));
-            state.backend().synchronize(state.face_coefficient_workspace);
+            state.backend().synchronizeUpdated(state.face_coefficient_workspace);
             babelsim::laplacian(state.face_coefficient_workspace, operation.field, result,
                                 operation.options.gradient.value(),
                                 operation.options.diffusion.value());
@@ -301,7 +301,7 @@ void evaluate(ScalarLaplacian operation, ScalarField& result) {
                                 operation.options.diffusion.value());
         }
     }
-    state.backend().synchronize(result);
+    state.backend().synchronizeUpdated(result);
     FieldAccess::extrapolateTrace(result);
 }
 
@@ -335,12 +335,17 @@ void evaluate(ScalarDiffusionFlux operation, ScalarField& target) {
     state.backend().synchronize(operation.field);
     state.backend().synchronize(operation.coefficient);
     const VectorField* reconstructed_gradient = operation.gradient;
-    if (reconstructed_gradient == nullptr) {
-        babelsim::gradient(operation.field, state.gradient_workspace,
-                           operation.options.gradient.value());
+    if (operation.options.diffusion == DiffusionMethod::Orthogonal) {
+        // The local kernel ignores the gradient for a two-point flux.
         reconstructed_gradient = &state.gradient_workspace;
+    } else if (reconstructed_gradient == nullptr) {
+        detail::operators::gradientForExchange(operation.field, state.gradient_workspace,
+                                               operation.options.gradient.value());
+        state.backend().synchronizeUpdated(state.gradient_workspace);
+        reconstructed_gradient = &state.gradient_workspace;
+    } else {
+        state.backend().synchronize(*reconstructed_gradient);
     }
-    state.backend().synchronize(*reconstructed_gradient);
 
     const ScalarField* face_coefficient = &operation.coefficient;
     if (operation.coefficient.location() == FieldLocation::Cell) {
@@ -349,12 +354,12 @@ void evaluate(ScalarDiffusionFlux operation, ScalarField& target) {
             operation.options.coefficientInterpolation.value_or(
                 operation.options.interpolation.value()),
             operation.options.coefficientGradient.value_or(operation.options.gradient.value()));
-        state.backend().synchronize(state.face_coefficient_workspace);
+        state.backend().synchronizeUpdated(state.face_coefficient_workspace);
         face_coefficient = &state.face_coefficient_workspace;
     }
     babelsim::diffusionFlux(*face_coefficient, operation.field, *reconstructed_gradient, target,
                             operation.options.diffusion.value());
-    state.backend().synchronize(target);
+    state.backend().synchronizeUpdated(target);
 }
 
 void add(FaceFlux operation, ScalarField& target, FaceRegion region) {
@@ -382,20 +387,21 @@ void evaluate(NormalGradient operation, ScalarField& result) {
     if (scalar_gradient) {
         requireField(*scalar_gradient, state.mesh(), FieldLocation::Cell,
                      "normal-gradient supplied gradient");
-        state.backend().synchronize(*scalar_gradient);
-    } else {
-        babelsim::gradient(operation.field, state.gradient_workspace,
-                           operation.options.gradient.value());
-        state.backend().synchronize(state.gradient_workspace);
+        if (operation.options.diffusion != DiffusionMethod::Orthogonal)
+            state.backend().synchronize(*scalar_gradient);
+    } else if (operation.options.diffusion != DiffusionMethod::Orthogonal) {
+        detail::operators::gradientForExchange(operation.field, state.gradient_workspace,
+                                               operation.options.gradient.value());
+        state.backend().synchronizeUpdated(state.gradient_workspace);
         scalar_gradient = &state.gradient_workspace;
     }
     for (Index face : detail::meshData(state.mesh()).owned_faces) {
         detail::fieldData(result)[face] =
-            integratedNormalGradient(operation.field, *scalar_gradient, face,
-                                     operation.options.diffusion.value()) /
+            detail::operators::scalarNormalFlux(operation.field, scalar_gradient, face,
+                                                operation.options.diffusion.value()) /
             state.mesh().faceArea(face);
     }
-    state.backend().synchronize(result);
+    state.backend().synchronizeUpdated(result);
 }
 
 } // namespace babelsim::math

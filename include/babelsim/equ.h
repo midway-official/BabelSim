@@ -7,6 +7,7 @@
 #include "babelsim/solver_control.h"
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace babelsim::equ {
 namespace detail { struct EquationAccess; }
@@ -159,6 +160,8 @@ private:
     Equation<double> equation_;
     OperatorOptions options_;
     std::optional<ScalarField> coefficient_, iterate_, correction_;
+    std::vector<double> boundaryRhs_;
+    bool solved_ = false;
     Index referenceCell_ = invalid_index;
     double referenceRhs_ = 0.0;
 };

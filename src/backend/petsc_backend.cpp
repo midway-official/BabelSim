@@ -77,7 +77,7 @@ class PetscBackend final : public ComputeBackend {
 public:
     PetscBackend(const Mesh& mesh, ParallelContext parallel)
         : m_mesh(&mesh), m_parallel(std::move(parallel)) {
-        mesh.validate();
+        detail::requireFinalizedMesh(mesh);
         m_parallel.validate();
         // A disconnected component can own every local cell and have no
         // ghosts while still being part of a distributed global mesh.

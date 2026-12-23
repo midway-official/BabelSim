@@ -71,7 +71,8 @@ void diffusionFlux(
 
 // Rebuild the scalar diffusion source while retaining its frozen LHS.
 void refreshDiffusionRhs(ScalarDiscreteEquation&, const ScalarField& face_diffusivity,
-    const ScalarField&, const VectorField* reconstructed_gradient, DiffusionMethod);
+    const ScalarField&, const VectorField* reconstructed_gradient, DiffusionMethod,
+    ScalarField& frozen_flux);
 
 void divergence(
     const VectorField& vector,

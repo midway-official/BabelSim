@@ -3,8 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
-#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -32,6 +30,7 @@ void validateStorageShape(const Mesh& mesh) {
         storage.face_global_ids.size() != static_cast<std::size_t>(faces) ||
         storage.face_owner_ranks.size() != static_cast<std::size_t>(faces) ||
         storage.face_neighbour.size() != static_cast<std::size_t>(faces) ||
+        storage.boundary_slot.size() != static_cast<std::size_t>(faces) ||
         storage.face_patch.size() != static_cast<std::size_t>(faces) ||
         storage.face_centres.size() != static_cast<std::size_t>(faces) ||
         storage.face_area_vectors.size() != static_cast<std::size_t>(faces) ||
@@ -45,15 +44,16 @@ void validateStorageShape(const Mesh& mesh) {
     }
 }
 
-void validateCellConnectivity(const Mesh& mesh, std::set<Index>& cell_ids) {
+void validateCellConnectivity(const Mesh& mesh) {
     const auto& storage = detail::meshData(mesh);
     const Index cells = mesh.cellCount();
     const Index faces = mesh.faceCount();
+    if (!detail::uniqueMeshIds(storage.cell_global_ids))
+        throw std::runtime_error("polyhedral cell metadata is invalid");
     for (Index cell = 0; cell < cells; ++cell) {
         const std::size_t c = static_cast<std::size_t>(cell);
         if (storage.cell_global_ids[c] < 0 ||
             storage.cell_global_ids[c] >= storage.global_cell_count ||
-            !cell_ids.insert(storage.cell_global_ids[c]).second ||
             storage.cell_owner_ranks[c] < 0 || storage.cell_ghost_depths[c] < 0 ||
             !(storage.cell_volumes[c] > 0.0) || !std::isfinite(storage.cell_volumes[c])) {
             throw std::runtime_error("polyhedral cell metadata is invalid");
@@ -94,10 +94,14 @@ void validateCellConnectivity(const Mesh& mesh, std::set<Index>& cell_ids) {
     }
 }
 
-void validateFaceConnectivity(const Mesh& mesh, std::set<Index>& face_ids) {
+void validateFaceConnectivity(const Mesh& mesh) {
     const auto& storage = detail::meshData(mesh);
     const Index cells = mesh.cellCount();
     const Index faces = mesh.faceCount();
+    if (!detail::uniqueMeshIds(storage.face_global_ids))
+        throw std::runtime_error("polyhedral face metadata is invalid");
+    Index boundary_count = 0;
+    std::vector<Index> last_face(mesh.vertexCount(), invalid_index);
     for (Index face = 0; face < faces; ++face) {
         const std::size_t f = static_cast<std::size_t>(face);
         const Index first = storage.face_point_offsets[f];
@@ -105,31 +109,40 @@ void validateFaceConnectivity(const Mesh& mesh, std::set<Index>& face_ids) {
         const Index owner = storage.face_owner[f];
         const Index neighbour = storage.face_neighbour[f];
         const Index patch = storage.face_patch[f];
+        const Index slot = patch == invalid_index ? invalid_index : boundary_count++;
         if (first < 0 || last - first < 3 ||
             last > static_cast<Index>(storage.face_point_ids.size()) || owner < 0 ||
             owner >= cells ||
             (neighbour != invalid_index &&
              (neighbour < 0 || neighbour >= cells || neighbour == owner)) ||
             (neighbour == invalid_index) != (patch != invalid_index) ||
+            storage.boundary_slot[f] != slot ||
             (patch != invalid_index && (patch < 0 || patch >= mesh.patchCount())) ||
-            !face_ids.insert(storage.face_global_ids[f]).second || storage.face_global_ids[f] < 0 ||
+            storage.face_global_ids[f] < 0 || storage.face_global_ids[f] >= storage.global_face_count ||
             storage.face_owner_ranks[f] < 0 || !(storage.face_areas[f] > 0.0) ||
             !std::isfinite(storage.face_areas[f])) {
             throw std::runtime_error("polyhedral face metadata is invalid");
         }
-        std::set<Index> unique;
         for (Index i = first; i < last; ++i) {
             const Index vertex = storage.face_point_ids[static_cast<std::size_t>(i)];
-            if (vertex < 0 || vertex >= mesh.vertexCount() || !unique.insert(vertex).second) {
+            if (vertex < 0 || vertex >= mesh.vertexCount() || last_face[vertex] == face) {
                 throw std::runtime_error("polyhedral face vertex connectivity is invalid");
             }
+            last_face[vertex] = face;
         }
     }
+    if (boundary_count != storage.boundary_count)
+        throw std::runtime_error("polyhedral boundary count is invalid");
 }
 
 void validateCellClosure(const Mesh& mesh) {
     const auto& storage = detail::meshData(mesh);
     const Index cells = mesh.cellCount();
+    struct Edge {
+        std::pair<Index, Index> vertices;
+        Index direction;
+    };
+    std::vector<Edge> edges;
     // A face based mesh is only usable for finite-volume assembly when every
     // cell is a closed oriented surface.  Check both the vector area closure
     // and the edge manifold here, once at mesh setup time.  The edge test is
@@ -140,7 +153,7 @@ void validateCellClosure(const Mesh& mesh) {
         const std::size_t c = static_cast<std::size_t>(cell);
         Vec3 closure{};
         double total_area = 0.0;
-        std::map<std::pair<Index, Index>, std::pair<Index, Index>> edges;
+        edges.clear();
         const Index first = storage.cell_face_offsets[c];
         const Index last = storage.cell_face_offsets[c + 1U];
         for (Index position = first; position < last; ++position) {
@@ -151,28 +164,27 @@ void validateCellClosure(const Mesh& mesh) {
             total_area += storage.face_areas[f];
             const Index point_first = storage.face_point_offsets[f];
             const Index point_last = storage.face_point_offsets[f + 1U];
-            std::vector<Index> ring;
-            ring.reserve(static_cast<std::size_t>(point_last - point_first));
+            Index from = storage.face_point_ids[point_last - 1];
             for (Index point = point_first; point < point_last; ++point) {
-                ring.push_back(storage.face_point_ids[static_cast<std::size_t>(point)]);
-            }
-            if (sign < 0)
-                std::reverse(ring.begin(), ring.end());
-            for (std::size_t edge = 0; edge < ring.size(); ++edge) {
-                const Index from = ring[edge];
-                const Index to = ring[(edge + 1U) % ring.size()];
-                const auto key = std::minmax(from, to);
-                auto& count_and_orientation = edges[key];
-                ++count_and_orientation.first;
-                count_and_orientation.second += from == key.first ? 1 : -1;
+                const Index to = storage.face_point_ids[point];
+                edges.push_back({std::minmax(from, to), from < to ? sign : -sign});
+                from = to;
             }
         }
         const double closure_tolerance = 1e-9 * std::max(total_area, 1.0);
         if (!(std::isfinite(total_area) && norm(closure) <= closure_tolerance)) {
             throw std::runtime_error("polyhedral cell face area vectors do not close");
         }
-        for (const auto& [edge, count_and_orientation] : edges) {
-            if (count_and_orientation.first != 2 || count_and_orientation.second != 0) {
+        // Group the two outward uses of each edge. A third use is invalid
+        // even if four occurrences could otherwise be paired off.
+        std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) {
+            return a.vertices < b.vertices;
+        });
+        for (std::size_t i = 0; i < edges.size(); i += 2) {
+            const auto& edge = edges[i].vertices;
+            if (i + 1 == edges.size() || edges[i + 1].vertices != edge ||
+                edges[i + 1].direction == edges[i].direction ||
+                (i + 2 < edges.size() && edges[i + 2].vertices == edge)) {
                 throw std::runtime_error(
                     "polyhedral cell surface has a non-manifold or inconsistently oriented edge " +
                     std::to_string(edge.first) + "-" + std::to_string(edge.second));
@@ -225,18 +237,17 @@ void validateOwnership(const Mesh& mesh) {
 
 } // namespace
 
+void detail::requireFinalizedMesh(const Mesh& mesh) {
+    validateStorageShape(mesh);
+}
+
 void Mesh::validate() const {
     // Validate lengths before dereferencing connectivity, then metadata before
     // closure and patch membership. Failure order is part of the diagnostics.
     validateStorageShape(*this);
-    // Keep the scratch containers alive until all checks finish, as in the
-    // original validator. Splitting checks must not reshuffle allocator reuse
-    // before fields and PETSc work buffers are subsequently constructed.
-    std::set<Index> cell_ids;
-    validateCellConnectivity(*this, cell_ids);
-    std::set<Index> face_ids;
+    validateCellConnectivity(*this);
+    validateFaceConnectivity(*this);
     std::vector<bool> patch_seen(static_cast<std::size_t>(faceCount()), false);
-    validateFaceConnectivity(*this, face_ids);
     validateCellClosure(*this);
     validatePatchAssignments(*this, patch_seen);
     validateOwnership(*this);

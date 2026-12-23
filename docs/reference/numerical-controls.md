@@ -65,6 +65,8 @@ linearSolver momentum {
 
 顶层 coupling 和 convergence 控制物理算法。linearSolver 只控制对应线性系统。求解器名称使用 BabelSim 术语，PETSc 映射由执行层完成。
 
+稳态 `simple` 和瞬态 `transientSimple` 可选读取 `coupling.nCorrectors` 与 `coupling.maxCorrectors`，默认分别为 1 和 `nCorrectors`。达到最低次数后，只要连续性误差已经满足 `convergence.continuity`，就停止追加压力校正。PISO 使用 `nCorrectors` 作为最低次数，并在配置 `convergence.coupling` 时最多校正到 `maxCorrectors`，以动量—压力耦合残差作为追加校正的停止条件；最终仍须满足连续性阈值。
+
 支持 cg、bicgstab、gmres、fgmres，以及 none、icc、hypre、gamg、blockJacobi、asm、jacobi。
 
 ## 数学 DSL

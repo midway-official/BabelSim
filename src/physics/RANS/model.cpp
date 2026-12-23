@@ -62,8 +62,13 @@ TransportResult Model::solveTransport(int maxCorrections) {
 
 TensorField Turbulence::deviatoricStressRemainder(const VectorField& velocity) const {
     const auto gradU = math::grad(velocity, momentumOptions_);
-    return effectiveViscosity() * (math::transpose(gradU)
-        - (2.0 / 3.0) * math::isotropic(math::trace(gradU)));
+    // Evaluate muEff * (grad(U)^T - 2/3 div(U) I) in one pass, including traces.
+    return fieldBinary(effectiveViscosity(), gradU, [](double viscosity, const Tensor3& g) {
+        auto stress = transpose(g);
+        const double isotropic = (2.0 / 3.0) * trace(g);
+        for (int i = 0; i < 3; ++i) stress[i][i] -= isotropic;
+        return viscosity * stress;
+    });
 }
 
 }  // babelsim::rans 命名空间

@@ -33,7 +33,11 @@ Eigen::Vector3d toEigen(const Vec3& value) {
 void greenGaussGradient(const ScalarField& scalar, VectorField& result) {
     const Mesh& mesh = scalar.mesh();
     result.fill({});
-    Vec3* result_values = detail::fieldData(result);
+    // On skew meshes reconstruct into the scratch array directly. The
+    // second pass can then accumulate into the still-zero result.
+    std::vector<Vec3> initial_gradient(mesh.orthogonalGeometry() ? 0 : mesh.cellCount());
+    Vec3* result_values = initial_gradient.empty() ? detail::fieldData(result)
+                                                     : initial_gradient.data();
     for (Index face = 0; face < mesh.faceCount(); ++face) {
         const auto f = static_cast<std::size_t>(face);
         const Index owner = detail::meshData(mesh).face_owner[f];
@@ -55,10 +59,6 @@ void greenGaussGradient(const ScalarField& scalar, VectorField& result) {
     if (mesh.orthogonalGeometry()) {
         return;
     }
-    // Reconstruction only reads cell gradients; avoid copying boundary
-    // traces and flux metadata of a complete calculated Field.
-    const std::vector<Vec3> initial_gradient = detail::fieldValues(result);
-    result.fill({});
     result_values = detail::fieldData(result);
     for (Index face = 0; face < mesh.faceCount(); ++face) {
         const auto f = static_cast<std::size_t>(face);
@@ -230,7 +230,11 @@ void leastSquaresGradient(const Field<T>& field, Field<Gradient>& result, bool o
 void greenGaussGradient(const VectorField& vector, TensorField& result) {
     const Mesh& mesh = vector.mesh();
     result.fill({});
-    Tensor3* result_values = detail::fieldData(result);
+    // On skew meshes reconstruct into the scratch array directly. The
+    // second pass can then accumulate into the still-zero result.
+    std::vector<Tensor3> initial_gradient(mesh.orthogonalGeometry() ? 0 : mesh.cellCount());
+    Tensor3* result_values = initial_gradient.empty() ? detail::fieldData(result)
+                                                     : initial_gradient.data();
     for (Index face = 0; face < mesh.faceCount(); ++face) {
         const auto f = static_cast<std::size_t>(face);
         const Index owner = detail::meshData(mesh).face_owner[f];
@@ -252,8 +256,6 @@ void greenGaussGradient(const VectorField& vector, TensorField& result) {
     if (mesh.orthogonalGeometry()) {
         return;
     }
-    const std::vector<Tensor3> initial_gradient = detail::fieldValues(result);
-    result.fill({});
     result_values = detail::fieldData(result);
     for (Index face = 0; face < mesh.faceCount(); ++face) {
         const auto f = static_cast<std::size_t>(face);

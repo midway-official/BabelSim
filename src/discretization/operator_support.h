@@ -14,6 +14,11 @@ namespace babelsim::detail::operators {
 void gradientForExchange(const ScalarField&, VectorField&, GradientMethod);
 void gradientForExchange(const VectorField&, TensorField&, GradientMethod);
 
+// The whole-field entry points validate storage once before entering a
+// face loop. Orthogonal scalar fluxes do not require a gradient workspace.
+double scalarNormalFlux(const ScalarField&, const VectorField*, Index, DiffusionMethod);
+Vec3 vectorNormalFlux(const VectorField&, const TensorField&, Index, DiffusionMethod);
+
 // Private face sampling rules shared by explicit operators and matrix assembly.
 // These functions only read synchronized values; communication stays in the backend.
 template <typename T>

@@ -131,7 +131,20 @@ auto faceP = pressureMath.interpolate(p);
 
 SIMPLE 系列会检查线性求解状态、速度变化、方程残差、质量误差和模型耦合。PISO 的一次时间推进需要区分线性成功、质量误差、压力速度耦合和湍流耦合。瞬态 PISO 中 `maxIterations 1` 表示每个时间步最多执行一次动量预测，不表示速度达到稳态。
 
-PISO 的 `nCorrectors` 是最低压力校正次数，`maxCorrectors` 允许追加校正。只有显式设置有效的 `couplingTolerance` 才会对相应耦合指标施加实际限制。接受时间步表示满足本次配置的接受条件，不代表所有物理量都已达到稳态。
+稳态 SIMPLE 和瞬态 SIMPLE 可在 `coupling` 中设置 `nCorrectors` 与 `maxCorrectors`。每次压力校正后都会检查连续性误差，达到 `convergence.continuity` 且完成最低次数后就停止追加校正。`maxCorrectors` 不得小于 `nCorrectors`。未设置时最低次数为 1，最大次数等于最低次数，因此保持单次压力校正。
+
+例如，下面的设置至少做一次压力校正，最多做五次：
+
+```text
+coupling {
+    nCorrectors 1
+    maxCorrectors 5
+}
+```
+
+`nonOrthogonalCorrections` 控制每次压力校正内部的非正交修正，和这里的压力校正次数是两层循环。
+
+PISO 的 `nCorrectors` 同样是最低压力校正次数，`maxCorrectors` 是允许的上限。PISO 只有在 `convergence.coupling` 存在时才按压力—速度耦合残差追加校正，并仍要求最终连续性误差满足 `convergence.continuity`。两种算法的停止量不同，SIMPLE 看连续性误差，PISO 看动量—压力耦合残差。接受时间步表示满足本次配置的接受条件，不代表所有物理量都已达到稳态。
 
 ## 调参顺序
 

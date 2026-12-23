@@ -27,7 +27,7 @@ struct FieldAccess {
     }
     template <typename T>
     static void setTrace(Field<T>& field, Index face, T value) {
-        field.m_boundary_trace.at(face) = value;
+        field.m_boundary_trace.at(field.boundarySlot(face)) = value;
     }
     // 无输入边界微分约束的单元结果使用相邻单元常值外推；调用前同步单元值。
     template <typename T>
@@ -36,7 +36,7 @@ struct FieldAccess {
             return;
         for (Index patch = 0; patch < field.m_mesh->patchCount(); ++patch)
             for (Index face : field.m_mesh->patchFaces(patch))
-                field.m_boundary_trace[face] = field.m_values[field.m_mesh->owner(face)];
+                field.m_boundary_trace[field.boundarySlot(face)] = field.m_values[field.m_mesh->owner(face)];
     }
     template <typename T>
     static T* data(Field<T>& field) {

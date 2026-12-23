@@ -86,7 +86,6 @@ public:
         const auto kDiffusivity = math::map(mut, [&](double value) { return mu + sigmaK * value; });
         const auto omegaDiffusivity =
             math::map(mut, [&](double value) { return mu + sigmaOmega * value; });
-        const auto omegaDestructionRate = beta * rho * omega;
         const auto omegaProduction = gamma * production * omega / math::max(k, kMin);
 
         // Solve omega first, then use its new value in k's implicit sink.
@@ -95,21 +94,21 @@ public:
         equ::ddt(omegaEquation, rho, omegaHistory);
         omegaEquation.convection(phi, rho);
         omegaEquation.diffusion(omegaDiffusivity);
-        equ::reaction(omegaEquation, omegaDestructionRate);
+        equ::reaction(omegaEquation, omega, beta * rho);
         equ::source(omegaEquation, omegaProduction);
         const double omegaResidual = diagnostics::relativeResidual(omegaEquation, omega);
         equ::relax(omegaEquation, previousOmega, relaxation);
         const auto omegaSolve = equ::solve(omegaEquation);
         if (!diagnostics::all(omegaSolve.healthy()))
             return {{{"omega", omegaSolve, omegaResidual, 0.0}}};
-        const double rawOmegaMin = -math::max(-omega);
+        const double rawOmegaMin = math::min(omega);
         boundOmega();
 
         kEquation.reset();
         equ::ddt(kEquation, rho, kHistory);
         kEquation.convection(phi, rho);
         kEquation.diffusion(kDiffusivity);
-        equ::reaction(kEquation, betaStar * rho * omega);
+        equ::reaction(kEquation, omega, betaStar * rho);
         equ::source(kEquation, production);
         const double kResidual = diagnostics::relativeResidual(kEquation, k);
         equ::relax(kEquation, previousK, relaxation);
@@ -117,7 +116,7 @@ public:
         if (!diagnostics::all(kSolve.healthy()))
             return {{{"omega", omegaSolve, omegaResidual, 0.0}, {"k", kSolve, kResidual, 0.0}}};
 
-        const double rawKMin = -math::max(-k);
+        const double rawKMin = math::min(k);
         // Bound unknowns, then publish the viscosity for the next momentum solve.
         boundTransportFields();
         updateViscosity();

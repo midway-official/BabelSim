@@ -2,7 +2,10 @@
 #include "internal/field_access.h"
 #include "io/parallel_writer.h"
 
+#include <array>
+#include <charconv>
 #include <fstream>
+#include <type_traits>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -40,6 +43,45 @@ void ensureDirectory(const std::filesystem::path& time_directory, const Parallel
     }
 }
 
+// Keep the existing 17 significant digits and CSV schema. Batch numeric
+// conversions without per-component stream sentries or locale processing.
+class CsvBuffer {
+public:
+    explicit CsvBuffer(std::ostream& stream) : stream_(stream) {}
+
+    CsvBuffer& operator<<(char value) {
+        if (used_ == bytes_.size()) flush();
+        bytes_[used_++] = value;
+        return *this;
+    }
+
+    template<class T>
+    CsvBuffer& operator<<(T value) {
+        // A double in general format with 17 digits fits in 25 characters.
+        if (bytes_.size() - used_ < 32) flush();
+        auto* first = bytes_.data() + used_;
+        auto* last = bytes_.data() + bytes_.size();
+        std::to_chars_result result;
+        if constexpr (std::is_floating_point_v<T>)
+            result = std::to_chars(first, last, value, std::chars_format::general, 17);
+        else
+            result = std::to_chars(first, last, value);
+        if (result.ec != std::errc{}) stream_.setstate(std::ios::failbit);
+        else used_ += result.ptr - first;
+        return *this;
+    }
+
+    void flush() {
+        stream_.write(bytes_.data(), static_cast<std::streamsize>(used_));
+        used_ = 0;
+    }
+
+private:
+    std::ostream& stream_;
+    std::array<char, 32768> bytes_;
+    std::size_t used_ = 0;
+};
+
 template <typename T, typename WriteValue>
 void writeField(const std::filesystem::path& time_directory, const Field<T>& field,
                 const ParallelContext& parallel, int components, WriteValue write_value) {
@@ -57,16 +99,18 @@ void writeField(const std::filesystem::path& time_directory, const Field<T>& fie
     for (int component = 0; component < components; ++component) {
         output << ",value" << component;
     }
-    output << '\n' << std::setprecision(17);
+    output << '\n';
+    CsvBuffer csv(output);
     const bool face=field.location()==FieldLocation::Face;
     for (Index cell : face ? detail::meshData(mesh).owned_faces : detail::meshData(mesh).owned_cells) {
         if (face && detail::faceOwnerRank(mesh,cell)!=parallel.rank) continue;
         const Vec3& centre = face ? mesh.faceCentre(cell) : mesh.cellCentre(cell);
-        output << (face ? detail::globalFaceId(mesh,cell) : detail::globalCellId(mesh, cell)) << ',' << centre.x << ',' << centre.y << ','
+        csv << (face ? detail::globalFaceId(mesh,cell) : detail::globalCellId(mesh, cell)) << ',' << centre.x << ',' << centre.y << ','
                << centre.z;
-        write_value(output, detail::fieldData(field)[cell]);
-        output << '\n';
+        write_value(csv, detail::fieldData(field)[cell]);
+        csv << '\n';
     }
+    csv.flush();
     output.close();
     if (parallel.maximum(output ? 0 : 1) != 0) {
         throw std::runtime_error("cannot flush field output: " + path.string());
@@ -91,19 +135,19 @@ const char* locationName(FieldLocation location) {
 void writeOwnedFieldCsv(const std::filesystem::path& time_directory, const ScalarField& field,
                         const ParallelContext& parallel) {
     writeField(time_directory, field, parallel, 1,
-               [](std::ostream& output, double value) { output << ',' << value; });
+               [](CsvBuffer& output, double value) { output << ',' << value; });
 }
 
 void writeOwnedFieldCsv(const std::filesystem::path& time_directory, const VectorField& field,
                         const ParallelContext& parallel) {
-    writeField(time_directory, field, parallel, 3, [](std::ostream& output, const Vec3& value) {
+    writeField(time_directory, field, parallel, 3, [](CsvBuffer& output, const Vec3& value) {
         output << ',' << value.x << ',' << value.y << ',' << value.z;
     });
 }
 
 void writeOwnedFieldCsv(const std::filesystem::path& time_directory, const TensorField& field,
                         const ParallelContext& parallel) {
-    writeField(time_directory, field, parallel, 9, [](std::ostream& output, const Tensor3& value) {
+    writeField(time_directory, field, parallel, 9, [](CsvBuffer& output, const Tensor3& value) {
         for (const Vec3& row : value.rows)
             output << ',' << row.x << ',' << row.y << ',' << row.z;
     });
@@ -120,17 +164,18 @@ void writeOwnedResultMetadata(const std::filesystem::path& time_directory, const
     std::ofstream geometry(rankDirectory(time_directory, parallel.rank) / "mesh.geometry");
     if (parallel.maximum(geometry ? 0 : 1) != 0)
         throw std::runtime_error("cannot create result mesh provenance");
-    geometry << std::setprecision(17);
+    CsvBuffer csv(geometry);
     for (Index cell : detail::meshData(mesh).owned_cells) {
-        geometry << detail::globalCellId(mesh, cell);
+        csv << detail::globalCellId(mesh, cell);
         const IndexRange vertices = mesh.cellVertices(cell);
-        geometry << ',' << vertices.size();
+        csv << ',' << vertices.size();
         for (Index vertex : vertices) {
             const Vec3& value = mesh.vertex(vertex);
-            geometry << ',' << value.x << ',' << value.y << ',' << value.z;
+            csv << ',' << value.x << ',' << value.y << ',' << value.z;
         }
-        geometry << '\n';
+        csv << '\n';
     }
+    csv.flush();
     geometry.close();
     if (parallel.maximum(geometry ? 0 : 1) != 0)
         throw std::runtime_error("cannot flush result mesh provenance");

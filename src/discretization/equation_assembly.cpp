@@ -177,7 +177,7 @@ void addScalarDiffusion(ScalarDiscreteEquation& equation, FaceDiffusivity diffus
                         const ScalarField& scalar, GradientMethod gradient_method,
                         DiffusionMethod diffusion_method,
                         const VectorField* reconstructed_gradient = nullptr,
-                        bool assemble_matrix = true) {
+                        bool assemble_matrix = true, double* frozen_flux = nullptr) {
     const Mesh& mesh = scalar.mesh();
     requireEquation(equation, mesh);
     requireField(scalar, mesh, FieldLocation::Cell, "scalar");
@@ -201,6 +201,8 @@ void addScalarDiffusion(ScalarDiscreteEquation& equation, FaceDiffusivity diffus
         const Index owner = detail::meshData(mesh).face_owner[f];
         const Index neighbour = detail::meshData(mesh).face_neighbour[f];
         const double gamma = diffusivity[face];
+        if (frozen_flux)
+            frozen_flux[f] = 0.0;
         if (gamma < 0.0 || !std::isfinite(gamma)) {
             throw std::invalid_argument("face diffusivity must be non-negative and finite");
         }
@@ -219,10 +221,10 @@ void addScalarDiffusion(ScalarDiscreteEquation& equation, FaceDiffusivity diffus
                 const double orthogonal =
                     detail::meshData(mesh).face_orthogonal_coefficients[f] *
                     (detail::fieldData(scalar)[neighbour] - detail::fieldData(scalar)[owner]);
-                const double correction =
-                    gamma *
-                    (integratedNormalGradient(scalar, *cell_gradient, face, diffusion_method) -
-                     orthogonal);
+                const double total = scalarNormalFlux(scalar, cell_gradient, face, diffusion_method);
+                const double correction = gamma * (total - orthogonal);
+                if (frozen_flux)
+                    frozen_flux[f] = gamma * total - gamma * orthogonal;
                 equation.source[static_cast<std::size_t>(owner)] += correction;
                 equation.source[static_cast<std::size_t>(neighbour)] -= correction;
             }
@@ -237,10 +239,10 @@ void addScalarDiffusion(ScalarDiscreteEquation& equation, FaceDiffusivity diffus
             if (correctedDiffusion(diffusion_method)) {
                 const double orthogonal = detail::meshData(mesh).face_orthogonal_coefficients[f] *
                                           (condition.value - detail::fieldData(scalar)[owner]);
-                equation.source[static_cast<std::size_t>(owner)] +=
-                    gamma *
-                    (integratedNormalGradient(scalar, *cell_gradient, face, diffusion_method) -
-                     orthogonal);
+                const double total = scalarNormalFlux(scalar, cell_gradient, face, diffusion_method);
+                equation.source[owner] += gamma * (total - orthogonal);
+                if (frozen_flux)
+                    frozen_flux[f] = gamma * total - gamma * orthogonal;
             }
         } else if (condition.type == BoundaryType::FixedGradient) {
             equation.source[static_cast<std::size_t>(owner)] +=
@@ -284,9 +286,8 @@ void addVectorDiffusion(VectorDiscreteEquation& equation, FaceDiffusivity diffus
                 const Vec3 orthogonal =
                     detail::meshData(mesh).face_orthogonal_coefficients[f] *
                     (detail::fieldData(vector)[neighbour] - detail::fieldData(vector)[owner]);
-                const Vec3 correction = gamma * (integratedNormalGradient(vector, *cell_gradient,
-                                                                          face, diffusion_method) -
-                                                 orthogonal);
+                const Vec3 correction = gamma *
+                    (vectorNormalFlux(vector, *cell_gradient, face, diffusion_method) - orthogonal);
                 equation.source[static_cast<std::size_t>(owner)] += correction;
                 equation.source[static_cast<std::size_t>(neighbour)] -= correction;
             }
@@ -302,9 +303,8 @@ void addVectorDiffusion(VectorDiscreteEquation& equation, FaceDiffusivity diffus
             if (correctedDiffusion(diffusion_method)) {
                 const Vec3 orthogonal = detail::meshData(mesh).face_orthogonal_coefficients[f] *
                                         (boundary_value - detail::fieldData(vector)[owner]);
-                const Vec3 correction = gamma * (integratedNormalGradient(vector, *cell_gradient,
-                                                                          face, diffusion_method) -
-                                                 orthogonal);
+                const Vec3 correction = gamma *
+                    (vectorNormalFlux(vector, *cell_gradient, face, diffusion_method) - orthogonal);
                 equation.source[static_cast<std::size_t>(owner)] += correction;
             }
         } else if (condition.type == BoundaryType::FixedGradient) {
@@ -318,11 +318,14 @@ void addVectorDiffusion(VectorDiscreteEquation& equation, FaceDiffusivity diffus
 
 void refreshDiffusionRhs(ScalarDiscreteEquation& equation, const ScalarField& diffusivity,
                          const ScalarField& scalar, const VectorField* gradient,
-                         DiffusionMethod method) {
+                         DiffusionMethod method, ScalarField& frozen_flux) {
     requireField(diffusivity, scalar.mesh(), FieldLocation::Face, "face diffusivity");
+    requireField(frozen_flux, scalar.mesh(), FieldLocation::Face, "frozen flux");
     std::fill(equation.source.begin(), equation.source.end(), 0.0);
+    // Overwrite the previous iterate's correction on all active faces,
+    // retaining the rounding of the two original fluxes.
     addScalarDiffusion(equation, {0.0, &diffusivity}, scalar, GradientMethod::GreenGauss, method,
-                       gradient, false);
+                       gradient, false, detail::fieldData(frozen_flux));
 }
 
 void addDiffusion(ScalarDiscreteEquation& equation, double diffusivity, const ScalarField& scalar,
