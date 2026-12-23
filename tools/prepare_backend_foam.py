@@ -126,8 +126,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
     parser.add_argument("case", choices=("cavity", "cylinder"))
+    parser.add_argument("--profile", help="input subdirectory, for example scaling or long")
+    parser.add_argument("--ranks", type=int, choices=(1, 2, 4, 8), default=8)
+    parser.add_argument("--decomposition", help="hierarchical decomposition, e.g. 4,2,1")
+    parser.add_argument("--no-write", action="store_true", help="disable time-step result output")
     args = parser.parse_args()
-    folder = args.work.resolve() / args.case
+    shape = tuple(map(int, args.decomposition.split(","))) if args.decomposition else {
+        1: (1, 1, 1), 2: (2, 1, 1), 4: (2, 2, 1),
+        8: (2, 2, 2) if args.case == "cylinder" else (4, 2, 1),
+    }[args.ranks]
+    if len(shape) != 3 or min(shape) < 1 or np.prod(shape) != args.ranks:
+        parser.error("decomposition dimensions must multiply to --ranks")
+    if args.profile and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.profile):
+        parser.error("invalid profile")
+    root = args.work.resolve() / args.profile if args.profile else args.work.resolve()
+    folder = root / args.case
     settings = json.loads((folder / "inputs.json").read_text())
     for name, digest in settings["sha256"].items():
         if sha(folder / name) != digest:
@@ -157,15 +170,15 @@ def main():
     control = (tutorial / "system/controlDict").read_text().split("\nfunctions\n")[0]
     for key, value in [("startFrom", "startTime"), ("deltaT", settings["dt"]),
                        ("endTime", f'{settings["dt"] * settings["steps"]:g}'),
-                       ("writeInterval", settings["steps"])]:
+                       ("writeInterval", settings["steps"] + 1 if args.no_write else settings["steps"])]:
         control = replace(control, key, value)
     # Retain full mesh and initial-field precision during domain decomposition.
     (system / "controlDict").write_text(replace(control, "writePrecision", 17))
     decomp = (tutorial / "system/decomposeParDict").read_text()
-    decomp = replace(decomp, "numberOfSubdomains", 8)
-    shape = "(2 2 2)" if turbulent else "(4 2 1)"
-    (system / "decomposeParDict").write_text(re.sub(r"\([23] [23] 1\)", shape, decomp))
-    for cmd in ("checkMesh", "decomposePar"):
+    decomp = replace(decomp, "numberOfSubdomains", args.ranks)
+    shape_text = "(" + " ".join(map(str, shape)) + ")"
+    (system / "decomposeParDict").write_text(re.sub(r"\([23] [23] 1\)", shape_text, decomp))
+    for cmd in ("checkMesh", "decomposePar") if args.ranks > 1 else ("checkMesh",):
         with (case / (cmd + ".log")).open("w") as out:
             subprocess.run([cmd, "-case", str(case)], stdout=out, stderr=subprocess.STDOUT, check=True)
     check = (case / "checkMesh.log").read_text()
@@ -173,9 +186,14 @@ def main():
         raise ValueError("checkMesh failed, inspect " + str(case))
     (system / "controlDict").write_text(control)
     info["tutorial"] = str(tutorial)
+    info["ranks"] = args.ranks
+    info["decomposition"] = shape
+    info["resultOutputDisabled"] = args.no_write
+    info["tutorialNumericsSHA256"] = {
+        name: sha(tutorial / "system" / name) for name in ("fvSchemes", "fvSolution")}
     info["files"] = {str(p.relative_to(case)): sha(p) for sub in ("system", "constant", "0")
                      for p in sorted((case / sub).rglob("*")) if p.is_file()}
-    for i in range(8):
+    for i in range(args.ranks if args.ranks > 1 else 0):
         for path in (case / f"processor{i}").rglob("*"):
             if path.is_file():
                 info["files"][str(path.relative_to(case))] = sha(path)

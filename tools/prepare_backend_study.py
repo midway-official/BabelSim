@@ -160,6 +160,12 @@ def prepare_variant(folder, name, profile):
             raise ValueError(f"modified reference input {key}")
         shutil.copyfile(reference / key, path)
 
+    if profile == "scaling":
+        # The strong-scaling comparison changes numerical controls only.
+        # Geometry, physical parameters and initial fields come from long/.
+        prepare_scaling(target, name)
+        return data
+
     sol = target / "numerics/solution.bs"
     if profile == "simple":
         sol.write_text(sol.read_text().replace("velocityRelaxation 0.95", "velocityRelaxation 1")
@@ -225,12 +231,71 @@ linearSolver momentum{linear}""")
     return data
 
 
+def prepare_scaling(target, name):
+    turbulent = name == "cylinder"
+    (target / "case.bs").write_text("solver piso\n")
+    methods = target / "numerics/methods.bs"
+    text = methods.read_text().replace("time bdf2", "time euler")
+    if not turbulent:
+        text = text.replace("linearUpwind", "central")
+        for equation in ("momentum", "pressureCorrection"):
+            text = text.replace(f"equation {equation} {{", f"equation {equation} {{\n    gradient leastSquares")
+    methods.write_text(text)
+    if turbulent:
+        model = target / "physics/kOmega.bs"
+        model.write_text(model.read_text().replace("kOmegaBeta 0.075", "kOmegaBeta 0.072")
+                         .replace("kOmegaGamma 0.5555555555555556", "kOmegaGamma 0.52"))
+    linear = (target / "numerics/solution.bs").read_text().split("linearSolver momentum", 1)[1]
+    if turbulent:
+        linear = linear.replace("relativeTol 1e-6", "relativeTol 1e-4")
+    else:
+        linear = """ {
+    method bicgstab
+    preconditioner blockJacobi
+    absoluteTol 1e-12
+    relativeTol 1e-6
+    maxIterations 1500
+    warmStart true
+}
+
+linearSolver pressureCorrection {
+    method cg
+    preconditioner hypre
+    absoluteTol 1e-12
+    relativeTol 1e-4
+    maxIterations 1500
+    preconditionerRebuildInterval 64
+    warmStart true
+}
+"""
+    (target / "numerics/solution.bs").write_text(f"""coupling {{
+    maxIterations 1
+    nCorrectors {1 if turbulent else 2}
+{"    nonOrthogonalCorrections 0" if turbulent else ""}
+    velocityRelaxation 1
+    initializePotentialFlow true
+{"    initialNonOrthogonalCorrections 0" if turbulent else ""}
+    consistentPressureCorrection false
+}}
+
+convergence {{
+    continuity {'1e-7' if turbulent else '1e-5'}
+""" + ("""    turbulence 1e-6
+}
+
+turbulence {
+    relaxation 1
+    coupling segregated
+    correctors 1
+""" if turbulent else "") + "}\n\nlinearSolver momentum" + linear)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("case", choices=("cavity", "cylinder"))
     parser.add_argument("--steps", type=int, default=60)
-    parser.add_argument("--profile", choices=("long", "piso", "adaptive", "simple", "ls", "central", "lscentral"),
+    parser.add_argument("--profile", choices=("long", "piso", "adaptive", "simple", "ls", "central", "lscentral", "scaling"),
                         default="long", help="generate long first, then derive settings from it")
     args = parser.parse_args()
     if args.steps < 3:

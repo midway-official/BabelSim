@@ -248,6 +248,7 @@ $(BUILD)/case_programming_test: tests/case_programming_test.cpp tests/examples/c
 
 test-workflow: test-architecture $(APPS) $(BUILD)/case_programming_test $(BUILD)/time_history_test
 	python3 tests/benchmark_work_test.py
+	python3 tests/backend_comparison_test.py
 	$(BUILD)/time_history_test
 	python3 tests/solver_workflow_test.py --solver $(BUILD)/babelsim-solve --post $(BUILD)/babelsim-post
 

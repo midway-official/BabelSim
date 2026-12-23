@@ -12,9 +12,9 @@ import numpy as np
 from time_backend_study import sha
 
 
-def check_foam(log, cfg):
+def check_foam(log, cfg, ranks=8):
     blocks = re.split(r"^Time = (\S+)", log, flags=re.M)
-    assert len(blocks) == 2 * cfg["steps"] + 1 and re.search(r"nProcs\s*:\s*8\b", log)
+    assert len(blocks) == 2 * cfg["steps"] + 1 and re.search(rf"nProcs\s*:\s*{ranks}\b", log)
     mass, final_p, residuals = [], [], []
     iterations, skipped = {}, {}
     rel = .1 if "turbulence" in cfg else .05

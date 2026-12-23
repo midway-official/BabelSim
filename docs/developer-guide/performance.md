@@ -50,7 +50,9 @@ python3 tools/benchmark_backend.py \
 
 工具保留输入/程序信息与重复样本。小型教程仍仅用于检查流程；正式研究应统一增加所有版本和进程数的工作量，保证最快点也有足够的有效计算时长。不要只延长慢版本或删除较快的短样本。
 
-对不同二进制进行 A/B 比较使用 tools/benchmark_solver_optimization.py，详细参数可通过该 Python 工具的 --help 查询。每个 variant 使用独立工作目录，输入与停止条件保持一致，先做预热，再重复采样。采用持久证据目录并保存实际 owned 场，不能只留下时间 JSON。
+对不同二进制进行 A/B 比较使用 tools/benchmark_solver_optimization.py，详细参数可通过该 Python 工具的 --help 查询。每个 variant 使用独立工作目录，输入与停止条件保持一致，先做预热，再重复采样。先读取实际 owned 场完成全局编号与误差验证，再保存时间、误差、输入与程序哈希及复现脚本。需要控制磁盘使用时，统计完成后可以删除原始全场数据。
+
+与 OpenFOAM 做 1、2、4、8 核顺序比较可用 `tools/run_backend_comparison.py`，计时边界、最终结果和自动清理规则见[多核对照记录](backend-comparison.md)。
 
 ## 强扩展与设置比较
 
