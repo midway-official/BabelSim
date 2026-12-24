@@ -5,45 +5,53 @@
 扩散，流体参数为 `rho=1`、`mu=0.001`，因此以顶盖速度和腔体长度归一化的 Reynolds
 数为 1000。线性方案使用相同的 SIMPLE 松弛、物理外迭代上限和收敛判据。
 
-当前 `numerics/solution.bs` 使用 PETSc BiCGSTAB+GAMG。若比较块 Jacobi 和 GAMG，替换
-对应的 `pcType` 行，并为每个进程数使用不同的 `-time` 标签：
+当前 `numerics/solution.bs` 使用 BiCGSTAB+GAMG。若比较块 Jacobi 和 GAMG，替换对应
+`linearSolver` 块中的 `preconditioner`，并为每个进程数使用不同的 `-run` 标签：
 
 ```text
 # 方案 A：块 Jacobi
-equation.momentum.kspType bcgs
-equation.momentum.pcType bjacobi
-equation.momentum.absoluteTolerance 1e-12
-equation.momentum.relativeTolerance 1e-7
-equation.momentum.maxIterations 1000
-equation.pressureCorrection.kspType bcgs
-equation.pressureCorrection.pcType bjacobi
-equation.pressureCorrection.absoluteTolerance 1e-12
-equation.pressureCorrection.relativeTolerance 1e-7
-equation.pressureCorrection.maxIterations 1000
+linearSolver momentum {
+    method bicgstab
+    preconditioner blockJacobi
+    absoluteTol 1e-12
+    relativeTol 1e-7
+    maxIterations 1000
+}
+linearSolver pressureCorrection {
+    method bicgstab
+    preconditioner blockJacobi
+    absoluteTol 1e-12
+    relativeTol 1e-7
+    maxIterations 1000
+}
 
 # 方案 B：Krylov + PETSc GAMG 预条件器
-equation.momentum.kspType bcgs
-equation.momentum.pcType gamg
-equation.momentum.absoluteTolerance 1e-12
-equation.momentum.relativeTolerance 1e-7
-equation.momentum.maxIterations 1000
-equation.momentum.amgMaxLevels 12
-equation.momentum.amgCoarseSize 48
-equation.momentum.amgSmoothingSteps 2
-equation.pressureCorrection.kspType cg
-equation.pressureCorrection.pcType gamg
-equation.pressureCorrection.absoluteTolerance 1e-12
-equation.pressureCorrection.relativeTolerance 1e-7
-equation.pressureCorrection.maxIterations 1000
-equation.pressureCorrection.amgMaxLevels 12
-equation.pressureCorrection.amgCoarseSize 48
-equation.pressureCorrection.amgSmoothingSteps 2
+linearSolver momentum {
+    method bicgstab
+    preconditioner gamg
+    absoluteTol 1e-12
+    relativeTol 1e-7
+    maxIterations 1000
+    amgMaxLevels 12
+    amgCoarseSize 48
+    amgSmoothingSteps 2
+}
+linearSolver pressureCorrection {
+    method cg
+    preconditioner gamg
+    absoluteTol 1e-12
+    relativeTol 1e-7
+    maxIterations 1000
+    amgMaxLevels 12
+    amgCoarseSize 48
+    amgSmoothingSteps 2
+}
 ```
 
 运行示例：
 
 ```bash
-/usr/bin/time -f 'wall_seconds=%e\npeak_kib=%M\nexit_status=%x' -o /tmp/re1000-np4.time mpirun -np 4 build/babelsim-solve -case cases/cavity/benchmark-re1000 -time perf-np4
+/usr/bin/time -f 'wall_seconds=%e\npeak_kib=%M\nexit_status=%x' -o /tmp/re1000-np4.time mpirun -np 4 build/babelsim-solve -case cases/cavity/benchmark-re1000 -run perf-np4
 ```
 
 同一方案应分别使用 `-np 1`、`-np 2`、`-np 4`，并使用不同的结果标签。`results/` 是

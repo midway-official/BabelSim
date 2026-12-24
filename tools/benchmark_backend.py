@@ -447,7 +447,7 @@ def run_one(
     binding, binding_name = binding_options(rank, topology)
     command = [
         "mpirun", *binding, "--report-bindings", "-np", str(rank), str(args.binary),
-        "-case", str(args.case), "-time", run_name,
+        "-case", str(args.case), "-run", run_name,
         "-performance", str(performance_dir),
     ]
     if args.mode == "throughput":

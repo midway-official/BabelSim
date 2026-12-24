@@ -44,10 +44,18 @@ def rows(directory, name):
     return values
 
 
+def block(header, entries):
+    body = "".join(f"    {key} {value}\n" for key, value in entries)
+    return f"{header} {{\n{body}}}\n"
+
+
 with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     work = Path(temporary)
     # staged SDK 不含 src/、Eigen 或 MPI 头；Solver 编译阶段只需标准 C++ 编译器。
     shutil.copytree(ROOT / "include", work / "include")
+    for private_header in ("runtime", "mpi_support", "parallel", "parallel_writer",
+                           "operators", "discrete_equation"):
+        assert not (work / "include/babelsim" / (private_header + ".h")).exists()
     shutil.copy(LIBRARY, work / "libbabelsim.a")
     # 两个新头文件分别可用；math 单独求值不需要包含方程 API。
     (work / "math_api.cpp").write_text(
@@ -69,8 +77,8 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     for name in ("math_api.cpp", "equ_api.cpp"):
         run("g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-Iinclude",
             "-fsyntax-only", name, cwd=work)
-    # physics() 与 case.bs 的条目同名；旧接口不再作为并存别名暴露。
-    for method, success in (("physics", True), ("properties", False)):
+    # 成员对象明确 read 配置；旧平面接口不再作为别名暴露。
+    for method, success in (("read.physics", True), ("physics", False), ("properties", False)):
         (work / "case_api.cpp").write_text(
             '#include "babelsim/case.h"\n'
             f'double density(babelsim::Case& problem){{ return problem.{method}().positive("density"); }}\n')
@@ -93,6 +101,30 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     run("mpic++", "solver.o", "libbabelsim.a", *PETSC_LINK,
         "-o", "external-solver", cwd=work)
 
+    # 一个按算例键名声明参数的新模块从独立目录仅用公开 SDK 头文件编译并运行。
+    shutil.copytree(ROOT / "src/physics/scalar_decay", work / "scalar_decay")
+    decay_objects = []
+    for source in sorted((work / "scalar_decay").glob("*.cpp")):
+        output = source.with_suffix(".o")
+        run("g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-Iinclude",
+            "-c", source, "-o", output, cwd=work)
+        decay_objects.append(output)
+    (work / "decay_entry.cpp").write_text(
+        '#include "babelsim/application.h"\n'
+        'int main(int argc,char** argv){ return babelsim::runApplication(argc,argv); }\n')
+    run("g++", "-std=c++17", "-Iinclude", "-c", "decay_entry.cpp", "-o", "decay_entry.o", cwd=work)
+    run("mpic++", "decay_entry.o", *decay_objects, "libbabelsim.a", *PETSC_LINK,
+        "-o", "external-scalar-decay", cwd=work)
+    decay_case = work / "scalar_decay_case"
+    run(work / "external-scalar-decay", "-template", "scalarDecay", "-output", decay_case, cwd=work)
+    run(work / "external-scalar-decay", "-case", decay_case, "-run", "sdk", cwd=work)
+    with (decay_case / "results/sdk/0.05/rank-0000/C.csv").open() as stream:
+        decay_values = [float(row["value0"]) for row in csv.DictReader(stream)]
+    expected_decay = 1.0
+    for _ in range(5):
+        expected_decay = (expected_decay + 0.01 * 0.1) / (1.0 + 0.01 * 2.0)
+    assert len(decay_values) == 1 and abs(decay_values[0] - expected_decay) < 1e-11
+
     # 把整个私有 SIMPLE 模块作为维护对象在仓库外重建。
     # 不提供框架 internal/、MPI/Eigen 头；算法自己的私有头可正常使用。
     shutil.copytree(ROOT / "src/physics/simple", work / "simple")
@@ -114,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     shutil.copytree(ROOT / "cases/poiseuille", simple_case, ignore=shutil.ignore_patterns("results", "post"))
     for count in (1, 2, 4):
         result = run("mpirun", "-np", count, work / "external-simple", "-case", simple_case,
-                     "-time", f"np{count}", cwd=work)
+                     "-run", f"np{count}", cwd=work)
         assert "converged=true" in result.stdout, result.stdout
         # 一次诊断由框架统一输出，不能让每个进程都打印一份相同日志。
         assert sum("converged=true" in line for line in result.stdout.splitlines()) == 1
@@ -187,34 +219,28 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
             "coupled_extension": ["temperature", "concentration"],
             "vector_extension": ["momentum", "pressureCorrection"],
         }
-        methods = ["time euler"]
+        methods = "time euler\n"
         for name in method_profiles[solver]:
-            methods.extend([
-                f"equation.{name}.interpolation corrected",
-                f"equation.{name}.gradient leastSquares",
-                f"equation.{name}.convection upwind",
-                f"equation.{name}.diffusion corrected",
-            ])
-        (case / "numerics/methods.bs").write_text("\n".join(methods) + "\n")
-        solutions = []
+            methods += block(f"equation {name}", [
+                ("interpolation", "corrected"), ("gradient", "leastSquares"),
+                ("convection", "upwind"), ("diffusion", "corrected")])
+        (case / "numerics/methods.bs").write_text(methods)
+        solutions = ""
         for name in method_profiles[solver]:
-            ksp = "cg" if name == "pressureCorrection" else "bcgs"
-            pc = "hypre" if name == "pressureCorrection" else "bjacobi"
-            solutions.extend([
-                f"equation.{name}.kspType {ksp}",
-                f"equation.{name}.pcType {pc}",
-                f"equation.{name}.absoluteTolerance 1e-14",
-                f"equation.{name}.relativeTolerance 1e-10",
-                f"equation.{name}.maxIterations 1000",
-            ])
-        (case / "numerics/solution.bs").write_text("\n".join(solutions) + "\n")
+            ksp = "cg" if name == "pressureCorrection" else "bicgstab"
+            pc = "hypre" if name == "pressureCorrection" else "blockJacobi"
+            solutions += block(f"linearSolver {name}", [
+                ("method", ksp), ("preconditioner", pc),
+                ("absoluteTol", "1e-14"), ("relativeTol", "1e-10"),
+                ("maxIterations", 1000)])
+        (case / "numerics/solution.bs").write_text(solutions)
         field = (case / "fields/initial/T.field").read_text().replace("field T", "field C")
         field = field.replace("type fixedValue value (1)", "type zeroGradient")
         field = field.replace("type fixedValue value (0)", "type zeroGradient")
         (case / "fields/initial/C.field").write_text(field)
         for count in (1, 2, 4):
             run("mpirun", "-np", count, work / "external-solver", "-case", case,
-                "-time", f"np{count}", cwd=work)
+                "-run", f"np{count}", cwd=work)
             result = case / "results" / f"np{count}" / "0.05"
             run(work / "reader", result, cwd=work)
             if solver == "transport_extension":
@@ -244,8 +270,8 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
     (work / "failure.cpp").write_text(
         '#include "babelsim/application.h"\n#include "babelsim/case.h"\n#include <cstdlib>\n#include <iostream>\n'
         'babelsim::SolverResult failure(babelsim::Case& problem){\n'
-        ' (void)problem.physics().number("strength");\n'
-        ' auto& field=problem.createScalarField("failed",0.0); problem.output(field);\n'
+        ' (void)problem.read.physics().number("strength");\n'
+        ' auto& field=problem.create.scalarField("failed",0.0); problem.output.select(field);\n'
         ' const char* rank=std::getenv("OMPI_COMM_WORLD_RANK");\n'
         ' return rank && rank[0]==\'0\' ? babelsim::SolverResult::numericalFailure() : babelsim::SolverResult::completed(); }\n'
         '#if defined(TEST_EMPTY)\n'
@@ -277,11 +303,11 @@ with tempfile.TemporaryDirectory(prefix="babelsim-external-") as temporary:
         run("g++", "-std=c++17", "-Iinclude", f"-D{definition}", "-c", "failure.cpp", "-o", "failure.o", cwd=work)
         objects = ["failure.o", "duplicate.o"] if name == "duplicate" else ["failure.o"]
         run("mpic++", *objects, "libbabelsim.a", *PETSC_LINK, "-o", name, cwd=work)
-        failure = run("mpirun", "-np", 2, work / name, "-case", case, "-time", name, cwd=work, success=False)
+        failure = run("mpirun", "-np", 2, work / name, "-case", case, "-run", name, cwd=work, success=False)
         if expected:
             assert expected in failure.stderr
         else:
             assert failure.returncode == 2, (name, failure.returncode, failure.stderr)
         assert not (case / "results" / name).exists(), "failed application wrote successful output"
 
-print("external_solver_test: out-of-tree equation/coupled/vector solvers, 1/2/4 ranks, 13 negative API checks, 7 application failures, MPI-free reader passed")
+print("external_solver_test: typed scalarDecay rebuilt from public SDK, plus equation/coupled/vector solvers, 1/2/4 ranks, 13 negative API checks, 7 application failures, MPI-free reader passed")

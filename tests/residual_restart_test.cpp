@@ -1,8 +1,8 @@
-#include "babelsim/parallel.h"
+#include "parallel/parallel.h"
 #include "internal/compute_backend.h"
 #include "internal/field_access.h"
 #include "internal/mesh_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "test_util.h"
 #include <mpi.h>
 #include <cmath>
@@ -85,6 +85,6 @@ int main(int argc, char** argv) {
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n'; MPI_Abort(MPI_COMM_WORLD, 1);
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     MPI_Finalize();
 }

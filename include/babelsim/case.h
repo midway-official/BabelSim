@@ -3,7 +3,8 @@
 #include "babelsim/config.h"
 #include "babelsim/equation_control.h"
 #include "babelsim/field.h"
-#include "babelsim/time.h"
+#include "babelsim/time_step.h"
+#include "babelsim/equ.h"
 #include "babelsim/methods.h"
 #include "babelsim/solver_control.h"
 
@@ -11,11 +12,20 @@
 
 #include <filesystem>
 #include <string>
+#include <set>
 
 namespace babelsim {
 
 // 与求解器无关的案例入口。物理专属字典分离存放，使启动器能先选择求解器再读取它们。
+struct RestartControl {
+    std::string run;
+    std::string time="latest";
+    bool checkpoint=false;
+    std::vector<std::string> fields; // snapshot subset, empty means all input fields
+};
+
 struct CaseDefinition {
+    RestartControl restart;
     std::filesystem::path root;
     std::string solver;
     std::filesystem::path mesh_file;
@@ -28,76 +38,189 @@ struct CaseDefinition {
     Index ghost_layers = 3;
 };
 
+struct MonitorControl {
+    std::string name,type,field;
+    std::vector<std::string> patches;
+    std::optional<Vec3> position;
+    int interval=1;
+    std::set<std::string> options;
+};
+
 struct OutputControl {
     std::filesystem::path directory = "results";
-    std::string time_name = "final";
+    std::string run = "baseline";
     int write_interval = 1;
     // Optional names. Empty write_fields means the historical default: all
     // file-loaded cell fields, except exclude_fields.
     std::vector<std::string> write_fields;
     std::vector<std::string> exclude_fields;
+    std::vector<std::string> cell_fields, face_fields, boundary_fields, patches;
+    std::vector<MonitorControl> monitors;
+    int checkpoint_interval=0;
 };
 
 CaseDefinition readCase(const std::filesystem::path& case_directory);
 OutputControl readOutputControl(const CaseDefinition& definition);
-// 算例拥有网格和已读取的场，并管理本次运行的时间/结果文件。场引用在 Case 生存期内
+// 算例拥有网格和所有命名场，并管理本次运行的时间/结果文件。场引用在 Case 生存期内
 // 稳定；同名场只读一次。算法显式管理 time::History，不需要管理执行对象或并行 I/O。
 class Case {
 public:
+    // All named fields belong to this Case. Bind every load/create/fields result
+    // with auto&; ordinary Field value copies remain independent snapshots.
+    class Load {
+        friend class Case;
+        explicit Load(Case& owner) : owner_(owner) {}
+        Case& owner_;
+    public:
+        CellScalarField& cellScalar(const std::string& name) {
+            return static_cast<CellScalarField&>(scalarField(name));
+        }
+        CellVectorField& cellVector(const std::string& name) {
+            return static_cast<CellVectorField&>(vectorField(name));
+        }
+        CellTensorField& cellTensor(const std::string& name) {
+            return static_cast<CellTensorField&>(tensorField(name));
+        }
+        Load(const Load&) = delete;
+        Load& operator=(const Load&) = delete;
+        // Load values and physical boundaries once; repeated loads reuse the field.
+        ScalarField& scalarField(const std::string& name);
+        VectorField& vectorField(const std::string& name);
+        TensorField& tensorField(const std::string& name);
+    };
+    class Create {
+        friend class Case;
+        explicit Create(Case& owner) : owner_(owner) {}
+        Case& owner_;
+    public:
+        CellScalarField& cellScalar(const std::string& name, double initial = {}) {
+            return static_cast<CellScalarField&>(scalarField(name, initial));
+        }
+        CellVectorField& cellVector(const std::string& name, Vec3 initial = {}) {
+            return static_cast<CellVectorField&>(vectorField(name, initial));
+        }
+        CellTensorField& cellTensor(const std::string& name, Tensor3 initial = {}) {
+            return static_cast<CellTensorField&>(tensorField(name, initial));
+        }
+        FaceScalarField& faceScalar(const std::string& name, double initial = {}) {
+            return static_cast<FaceScalarField&>(faceScalarField(name, initial));
+        }
+        FaceVectorField& faceVector(const std::string& name, Vec3 initial = {}) {
+            return static_cast<FaceVectorField&>(faceVectorField(name, initial));
+        }
+        FaceTensorField& faceTensor(const std::string& name, Tensor3 initial = {}) {
+            return static_cast<FaceTensorField&>(faceTensorField(name, initial));
+        }
+        Create(const Create&) = delete;
+        Create& operator=(const Create&) = delete;
+        // Create once, without file I/O. Initial values default to zero.
+        // New cell fields start with zeroGradient boundaries.
+        ScalarField& scalarField(const std::string& name, double initial = 0.0);
+        VectorField& vectorField(const std::string& name, Vec3 initial = {});
+        TensorField& tensorField(const std::string& name, Tensor3 initial = {});
+        ScalarField& faceScalarField(const std::string& name, double initial = 0.0);
+        VectorField& faceVectorField(const std::string& name, Vec3 initial = {});
+        TensorField& faceTensorField(const std::string& name, Tensor3 initial = {});
+        // Zero cell field with correction boundaries derived from the original.
+        // Registered and owned exactly like every other created field.
+        ScalarField& correctionField(const ScalarField& original, const std::string& name);
+    };
+    class Fields {
+        friend class Case;
+        explicit Fields(Case& owner) : owner_(owner) {}
+        Case& owner_;
+    public:
+        CellScalarField& cellScalar(const std::string& name) {
+            return static_cast<CellScalarField&>(scalarField(name));
+        }
+        CellVectorField& cellVector(const std::string& name) {
+            return static_cast<CellVectorField&>(vectorField(name));
+        }
+        CellTensorField& cellTensor(const std::string& name) {
+            return static_cast<CellTensorField&>(tensorField(name));
+        }
+        FaceScalarField& faceScalar(const std::string& name) {
+            return static_cast<FaceScalarField&>(faceScalarField(name));
+        }
+        FaceVectorField& faceVector(const std::string& name) {
+            return static_cast<FaceVectorField&>(faceVectorField(name));
+        }
+        FaceTensorField& faceTensor(const std::string& name) {
+            return static_cast<FaceTensorField&>(faceTensorField(name));
+        }
+        Fields(const Fields&) = delete;
+        Fields& operator=(const Fields&) = delete;
+        // Retrieve an already declared field, regardless of its initialization
+        // source. Never read a file, create an object, or reset its values.
+        ScalarField& scalarField(const std::string& name);
+        VectorField& vectorField(const std::string& name);
+        TensorField& tensorField(const std::string& name);
+        ScalarField& faceScalarField(const std::string& name);
+        VectorField& faceVectorField(const std::string& name);
+        TensorField& faceTensorField(const std::string& name);
+    };
+    class Read {
+        friend class Case;
+        explicit Read(const Case& owner) : owner_(owner) {}
+        const Case& owner_;
+    public:
+        Read(const Read&) = delete;
+        Read& operator=(const Read&) = delete;
+        // Reading a key records its use in the original .bs dictionary.
+        const Parameters& physics() const;
+        const Parameters& solution() const;
+        ParameterBlock physics(const std::string& block) const { return {physics(), block}; }
+        ParameterBlock solution(const std::string& block) const { return {solution(), block}; }
+        TimeMethod timeMethod(std::initializer_list<TimeMethod> supported) const;
+        const Methods& methods() const;
+        const TimeControl& timeControl() const;
+        const OutputControl& outputControl() const;
+    };
+
+    Load load;
+    Create create;
+    Fields fields;
+    Read read;
+
     explicit Case(const std::filesystem::path& directory, const std::string& run_name = {});
     ~Case();
     Case(const Case&) = delete;
     Case& operator=(const Case&) = delete;
 
     const std::string& solver() const;
+    const CaseDefinition& definition() const;
     const Mesh& mesh() const;
-    // 读取 case.bs 的 physics 条目所指向的字典；solution() 对应 solution 条目。
-    const Parameters& physics() const;
-    const Parameters& solution() const;
-    // 文件加载的单元场默认选入输出列表；真正写出仍需显式 write()。
-    // These overloads load the named cell field from fields/initial. Repeated
-    // loads return the same object; a program-created field cannot be loaded later.
-    ScalarField& scalarField(const std::string& name);
-    VectorField& vectorField(const std::string& name);
-    // Access an already declared field without loading a file or creating a
-    // second object. This is useful for program-owned derived quantities.
-    ScalarField& existingScalarField(const std::string& name);
-    VectorField& existingVectorField(const std::string& name);
-    // Program-owned fields never read files. They are output only when listed in
-    // output.bs or explicitly selected with output(field).
-    ScalarField& createScalarField(const std::string& name, double initial = 0.0);
-    VectorField& createVectorField(const std::string& name, Vec3 initial = {});
-    TensorField& tensorField(const std::string& name);
-    TensorField& existingTensorField(const std::string& name);
-    TensorField& createTensorField(const std::string& name, Tensor3 initial = {});
-    // Explicitly names the value type and location.
-    ScalarField& createFaceScalarField(const std::string& name);
-    VectorField& createFaceVectorField(const std::string& name);
-    TensorField& createFaceTensorField(const std::string& name);
-    ScalarField& existingFaceField(const std::string& name);
-    VectorField& existingFaceVectorField(const std::string& name);
-    TensorField& existingFaceTensorField(const std::string& name);
-
-    // 选择 write() 将写出的 Case 自有单元场；可添加派生量或关闭某个输入场。
-    // 只改变后续写出选择，不立即写文件。当前结果格式只保存单元场。
-    template <typename T>
-    void output(const Field<T>& field, bool enabled = true) {
-        selectOutput(field.name(), &field, enabled);
+    class Output {
+        friend class Case;
+        explicit Output(Case& owner) : owner_(owner) {}
+        Case& owner_;
+    public:
+        Output(const Output&) = delete;
+        Output& operator=(const Output&) = delete;
+        template<class T> void select(const Field<T>& field) { owner_.selectOutput(field.name(), &field, true); }
+        template<class T> void exclude(const Field<T>& field) { owner_.selectOutput(field.name(), &field, false); }
+        void metric(const std::string& name, double value);
+        void writeIfDue(const TimeStepper&);
+        void writeNow(const TimeStepper&);
+        void writeNow();
+    } output;
+    bool restarting() const { return !definition().restart.run.empty(); }
+    time::Clock timeStepper() { return time::Clock(*this); }
+    // Only name the spatial terms that need discretization profiles.
+    template<class T> equ::Equation<T> equation(const std::string& name, Field<T>& field,
+                                                std::initializer_list<std::string> terms) {
+        return equ::createEquation(*this, name, field, terms);
     }
 
-    const TimeControl& timeControl() const;
-    // Numerical methods are parsed once while the Case/runtime is constructed.
-    // This accessor is a read-only view; it never reloads the methods file.
-    const Methods& methods() const;
-    const OutputControl& outputControl() const;
     // Procedural lifecycle: these calls never advance field histories.
     void setTime(double value, int step, double dt);
-    void write();
     double time() const;
     int step() const;
-    // validate 只校验；只有最外层 start/setTime 关闭声明阶段，算法构造不改变 Case 状态。
-    void validate() const;
-    void start();
+    // Validate fields, equation bindings and consumed config;
+    // then close declarations. Does not advance time, save history or solve.
+    void finalizeInitialization();
+    // True for CLI inspection. Defer optional startup solves until after validation.
+    bool checking() const;
     void finish();
     // Data only. Solver code decides when and how to print these counters.
     // performance() is the critical-path (maximum rank) view; localPerformance()
@@ -106,7 +229,11 @@ public:
     PerformanceCounters localPerformance() const;
 
 private:
-    void bindEquationIdentity(const std::string&, const void*, bool) const;
+    friend class time::Clock;
+    friend class TimeStepper;
+    friend int runApplication(int argc, char* argv[], void (*onError)(const char*));
+    template<class T> EquationControl bindEquationControl(const std::string&,
+        const Field<T>&, std::initializer_list<std::string>) const;
     friend EquationControl readEquationControl(const Case&, const std::string&, const ScalarField&,
         std::initializer_list<std::string>);
     friend EquationControl readEquationControl(const Case&, const std::string&, const VectorField&,
@@ -115,12 +242,5 @@ private:
     struct Implementation;
     std::unique_ptr<Implementation> m_implementation;
 };
-
-// Read-only configuration values and explicit I/O; no algorithm lifecycle.
-struct TimeOptions { double start, end, dt; };
-TimeOptions readTimeControl(const Case&);
-int readWriteInterval(const Case&);
-void write(Case&, double time, int step);
-void write(Case&, const TimeStepper&);
 
 }  // babelsim 命名空间

@@ -1,0 +1,5 @@
+time euler
+
+equation decay {
+    diffusion orthogonal
+}

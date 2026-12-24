@@ -115,7 +115,7 @@ def log_metrics(log):
 
 
 def main():
-    active_label = re.search(r'(?m)^timeName\s+(\S+)$', (CASE/'output.bs').read_text()).group(1)
+    active_label = re.search(r'(?m)^run\s+(\S+)$', (CASE/'output.bs').read_text()).group(1)
     default_results = CASE/'results'/active_label
     default_analysis = CASE/'validation'/active_label/'analysis' if active_label != 'run' else CASE/'validation/production'
     parser = argparse.ArgumentParser()

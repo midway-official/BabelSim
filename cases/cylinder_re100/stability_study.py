@@ -1,23 +1,66 @@
 #!/usr/bin/env python3
 """Sequential two-core, one-factor-at-a-time startup stability experiments."""
 from pathlib import Path
-import json,os,re,shutil,subprocess,time
+import json,os,shutil,subprocess,time
 import numpy as np
 from postprocess import Geometry,field
 CASE=Path(__file__).resolve().parent
 REPO=CASE.parents[1]
 EXPERIMENTS=[
  ('bdf2_dt005',.005,{},{}),
- ('bdf2_dt005_one_corrector',.005,{}, {'nCorrectors':'1'}),
+ ('bdf2_dt005_one_corrector',.005,{}, {'coupling': {'nCorrectors':'1'}}),
  ('euler_dt005',.005,{'time':'euler'},{}),
- ('bdf2_dt005_limited',.005,{'equation.momentum.diffusion':'limitedCorrected','equation.pressureCorrection.diffusion':'limitedCorrected'},{}),
- ('bdf2_dt005_upwind',.005,{'equation.momentum.convection':'upwind'},{}),
+ ('bdf2_dt005_limited',.005,{
+     'equation': {
+         'momentum': {'diffusion':'limitedCorrected'},
+         'pressureCorrection': {'diffusion':'limitedCorrected'},
+     },
+ },{}),
+ ('bdf2_dt005_upwind',.005,{
+     'equation': {'momentum': {'convection':'upwind'}},
+ },{}),
  ('bdf2_dt002',.002,{},{}),
 ]
 
-def replace(s,changes):
- for k,v in changes.items():s=re.sub(r'^'+re.escape(k)+r'\s+.*$',k+' '+v,s,flags=re.M)
- return s
+def set_block_value(text, block_name, key, value):
+ lines=text.splitlines()
+ header=f'{block_name} {{'
+ try: start=next(i for i,line in enumerate(lines) if line.strip()==header)
+ except StopIteration as error: raise ValueError(f'missing block {block_name}') from error
+ end=next((i for i in range(start+1,len(lines)) if lines[i].strip()=='}'),None)
+ if end is None: raise ValueError(f'unclosed block {block_name}')
+ found=next((i for i in range(start+1,end)
+             if lines[i].strip().split(maxsplit=1)[0]==key),None)
+ replacement=f'    {key} {value}'
+ if found is None:
+  lines.insert(end,replacement)
+ else:
+  lines[found]=replacement
+ return '\n'.join(lines)+'\n'
+
+def set_top_level_value(text, key, value):
+ lines=text.splitlines()
+ found=next((i for i,line in enumerate(lines)
+             if line.strip().split(maxsplit=1)[0:1]==[key]),None)
+ replacement=f'{key} {value}'
+ if found is None:
+  lines.append(replacement)
+ else:
+  lines[found]=replacement
+ return '\n'.join(lines)+'\n'
+
+def replace(text,changes):
+ for scope, values in changes.items():
+  if scope == 'time':
+   text=set_top_level_value(text,'time',values)
+  elif scope == 'equation':
+   for equation, options in values.items():
+    for key, value in options.items():
+     text=set_block_value(text,'equation '+equation,key,value)
+  else:
+   for key, value in values.items():
+    text=set_block_value(text,scope,key,value)
+ return text
 
 def main(experiments=EXPERIMENTS, report_name="stability_study"):
  root=CASE/'results/stability';root.mkdir(parents=True,exist_ok=True);geo=Geometry();report=[]
@@ -30,8 +73,8 @@ def main(experiments=EXPERIMENTS, report_name="stability_study"):
   for item,changes in [('methods',method),('solution',solution)]:
    (path/f'numerics/{item}.bs').write_text(replace((CASE/f'numerics/{item}.bs').read_text(),changes))
   (path/'control.bs').write_text(f'startTime 0\nendTime 0.4\ndeltaT {dt}\n')
-  (path/'output.bs').write_text('directory results\ntimeName run\nwriteInterval 5\nwriteFields U p\n')
-  cmd=['mpirun','-np','2','--bind-to','core','--map-by','core',str(REPO/'build/babelsim-solve'),'-case',str(path),'-time','run']
+  (path/'output.bs').write_text('directory results\nrun run\nwriteInterval 5\nwriteFields U p\n')
+  cmd=['mpirun','-np','2','--bind-to','core','--map-by','core',str(REPO/'build/babelsim-solve'),'-case',str(path),'-run','run']
   started=time.monotonic()
   with (path/'solver.log').open('w') as out:p=subprocess.run(cmd,stdout=out,stderr=subprocess.STDOUT,env=env)
   lines=(path/'solver.log').read_text().splitlines();steps=[x for x in lines if x.startswith('PISO ')]

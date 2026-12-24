@@ -6,6 +6,22 @@
 #include <initializer_list>
 #include <vector>
 
+namespace babelsim::detail {
+// A materialized result overwrites every trace. Reserve the boundary slots
+// directly instead of first extrapolating the temporary's zero internal field.
+struct CalculatedField {
+    template<class T>
+    static Field<T> make(const Mesh& mesh, FieldLocation location, const char* name) {
+        Field<T> field(mesh, location, name);
+        if (location == FieldLocation::Cell) {
+            field.m_boundary_trace.resize(field.boundarySize());
+            field.m_calculated_boundary = true;
+        }
+        return field;
+    }
+};
+} // namespace babelsim::detail
+
 namespace babelsim::math {
 
 // Known-field arithmetic. Public functions below materialize independent results.
@@ -130,8 +146,7 @@ void subtract(ScalarDiffusionFlux operation, ScalarField& target,
 // Eager mathematical operations: auto g=grad(p) is an independent snapshot.
 template<class R, class Op>
 Field<R> computed(const Mesh& mesh, FieldLocation location, const char* name, Op op) {
-    Field<R> result(mesh,location,name);
-    result.useCalculatedBoundary();
+    auto result = detail::CalculatedField::make<R>(mesh, location, name);
     evaluate(op,result);
     return result;
 }
@@ -160,6 +175,7 @@ inline ScalarField flux(const ScalarField& k,const ScalarField& f, const Operato
 inline ScalarField flux(const ScalarField& k,const ScalarField& f,const VectorField& gradient, const OperatorOptions& options = {}) { return computed<double>(f.mesh(),FieldLocation::Face,"diffusionFlux",ScalarDiffusionFlux{k,f,&gradient,options}); }
 // Scalar input is an oriented integrated FACE flux: sum(outward flux)/cell V.
 // A scalar cell field is rejected; it is not silently interpreted as a flux.
+ScalarField div(const CellScalarField&) = delete;
 inline ScalarField div(const ScalarField& f) { return computed<double>(f.mesh(),FieldLocation::Cell,"div",FaceDivergence{f}); }
 inline ScalarField div(const VectorField& f, const OperatorOptions& options = {}) { return computed<double>(f.mesh(),FieldLocation::Cell,"div",VectorDivergence{f,options}); }
 inline VectorField div(const TensorField& f, const OperatorOptions& options = {}) { return computed<Vec3>(f.mesh(),FieldLocation::Cell,"div",TensorDivergence{f,options}); }
@@ -187,16 +203,16 @@ namespace babelsim {
 template<class T, class Function>
 auto fieldUnary(const Field<T>& field, Function function) {
     using R = decltype(function(T{}));
-    Field<R> result(field.mesh(), field.location(), "math.result");
-    result.useCalculatedBoundary();
+    auto result = detail::CalculatedField::make<R>(field.mesh(), field.location(), "math.result");
     result.evaluate(field, function);
     return result;
 }
 template<class A, class B, class Function>
 auto fieldBinary(const Field<A>& a, const Field<B>& b, Function fn) {
     using R = decltype(fn(A{}, B{}));
-    Field<R> result(a.mesh(), a.location(), "math.result");
-    result.useCalculatedBoundary(); result.evaluate(a,b,fn); return result;
+    auto result = detail::CalculatedField::make<R>(a.mesh(), a.location(), "math.result");
+    result.evaluate(a,b,fn);
+    return result;
 }
 template<class T> Field<T> operator+(const Field<T>& a,const Field<T>& b) {
     return fieldBinary(a,b,[](T x,T y){return x+y;});
@@ -205,7 +221,7 @@ template<class T> Field<T> operator-(const Field<T>& a,const Field<T>& b) {
     return fieldBinary(a,b,[](T x,T y){return x-y;});
 }
 template<class T> Field<T> operator*(double a,const Field<T>& b) {
-    Field<T> r(b.mesh(),b.location(),"math.scale"); r.useCalculatedBoundary();
+    auto r = detail::CalculatedField::make<T>(b.mesh(),b.location(),"math.scale");
     r.evaluate(b,[a](T v){return a*v;}); return r;
 }
 template<class T> Field<T> operator*(const Field<T>& b,double a) {return a*b;}
@@ -237,25 +253,76 @@ inline VectorField cross(const VectorField& a,const VectorField& b) {
     return fieldBinary(a,b,[](Vec3 x,Vec3 y){return babelsim::cross(x,y);});
 }
 inline ScalarField max(const ScalarField& a,double bound) {
-    ScalarField r(a.mesh(),a.location(),"math.max"); r.useCalculatedBoundary();
+    auto r = detail::CalculatedField::make<double>(a.mesh(),a.location(),"math.max");
     r.evaluate(a,[bound](double v){return std::max(v,bound);}); return r;
 }
 inline ScalarField sqrt(const ScalarField& a) {
-    ScalarField r(a.mesh(),a.location(),"math.sqrt"); r.useCalculatedBoundary();
+    auto r = detail::CalculatedField::make<double>(a.mesh(),a.location(),"math.sqrt");
     r.evaluate(a,[](double v){return std::sqrt(v);}); return r;
 }
 inline TensorField transpose(const TensorField& a) {
-    TensorField r(a.mesh(),a.location(),"transpose"); r.useCalculatedBoundary();
+    auto r = detail::CalculatedField::make<Tensor3>(a.mesh(),a.location(),"transpose");
     r.evaluate(a,[](const Tensor3& v){return babelsim::transpose(v);}); return r;
 }
 inline ScalarField trace(const TensorField& a) {
-    ScalarField r(a.mesh(),a.location(),"trace"); r.useCalculatedBoundary();
+    auto r = detail::CalculatedField::make<double>(a.mesh(),a.location(),"trace");
     r.evaluate(a,[](const Tensor3& v){return babelsim::trace(v);}); return r;
 }
 inline TensorField isotropic(const ScalarField& a) {
-    TensorField r(a.mesh(),a.location(),"isotropic"); r.useCalculatedBoundary();
+    auto r = detail::CalculatedField::make<Tensor3>(a.mesh(),a.location(),"isotropic");
     r.evaluate(a,[](double v){Tensor3 t{}; for(int i=0;i<3;++i)t[i][i]=v; return t;}); return r;
 }
+inline ScalarField mag(const VectorField& f) { return map(f,[](Vec3 x){return norm(x);}); }
+inline ScalarField abs(const ScalarField& f) { return map(f,[](double x){return std::abs(x);}); }
+inline ScalarField clamp(const ScalarField& f,double lo,double hi) {
+    if (!(lo<=hi)) throw std::invalid_argument("invalid clamp interval");
+    return map(f,[=](double x){return std::clamp(x,lo,hi);});
+}
+inline TensorField symm(const TensorField& f) {
+    return map(f,[](Tensor3 x){return 0.5*(x+babelsim::transpose(x));});
+}
+inline TensorField dev(const TensorField& f) {
+    return map(f,[](Tensor3 x){
+        const double mean=babelsim::trace(x)/3.0;
+        for (int i=0;i<3;++i) x[i][i]-=mean;
+        return x;
+    });
+}
+inline VectorField curl(const VectorField& f,const OperatorOptions& options={}) {
+    return map(grad(f,options),[](Tensor3 g){
+        return Vec3{g[2][1]-g[1][2],g[0][2]-g[2][0],g[1][0]-g[0][1]};
+    });
+}
+VectorField laplacian(double k,const VectorField&,const OperatorOptions& options={});
+VectorField laplacian(const ScalarField& k,const VectorField&,const OperatorOptions& options={});
+inline VectorField laplacian(const VectorField& f,const OperatorOptions& options={}) { return laplacian(1.,f,options); }
+
+class BoundMethods {
+    OperatorOptions options_;
+public:
+    explicit BoundMethods(const OperatorOptions& options):options_(options.resolved()) {}
+    template<class T> auto grad(const Field<T>& f) const { return math::grad(f,options_); }
+    template<class T> auto interpolate(const Field<T>& f) const { return math::interpolate(f,options_); }
+    ScalarField div(const ScalarField& f) const { return math::div(f); }
+    ScalarField div(const CellScalarField&) const = delete;
+    template<class T> auto div(const Field<T>& f) const { return math::div(f,options_); }
+    template<class T> auto div(const ScalarField& phi,const Field<T>& f) const { return math::div(phi,f,options_); }
+    template<class... Args> auto flux(const Args&... args) const { return math::flux(args...,options_); }
+    template<class... Args> auto laplacian(const Args&... args) const { return math::laplacian(args...,options_); }
+    template<class... Args> auto normalGradient(const Args&... args) const { return math::normalGradient(args...,options_); }
+    VectorField curl(const VectorField& f) const { return math::curl(f,options_); }
+};
+inline BoundMethods with(const OperatorOptions& options) { return BoundMethods(options); }
+double min(const ScalarField&);
+double average(const ScalarField&); // arithmetic mean
+double volumeIntegral(const ScalarField&);
+double volumeAverage(const ScalarField&);
+// Without a patch these use the entire face field. With a patch, cell inputs
+// use physical boundary traces. fluxSum never multiplies by area.
+double surfaceIntegral(const ScalarField&,const std::string& patch={});
+double surfaceAverage(const ScalarField&,const std::string& patch={});
+double fluxSum(const ScalarField&,const std::string& patch={});
+double fluxSum(const CellScalarField&,const std::string& patch={}) = delete;
 double sum(const ScalarField&);
 double integral(const ScalarField&); // cell volumes, or face areas
 double max(const ScalarField&);

@@ -1,0 +1,10 @@
+time euler
+
+equation momentum {
+    convection upwind
+    diffusion orthogonal
+}
+
+equation pressureCorrection {
+    diffusion orthogonal
+}

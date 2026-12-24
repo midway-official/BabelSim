@@ -1,11 +1,13 @@
 #include "api.h"
 #include "babelsim/equ.h"
+#include "babelsim/application.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace babelsim::rans {
 namespace {
+const ModelRegistration registration("SA", "Spalart-Allmaras with supplied wall distance.");
 
 double vorticityMagnitude(const Tensor3& gradient) {
     double sum = 0.0;
@@ -23,48 +25,53 @@ double vorticityMagnitude(const Tensor3& gradient) {
 class SpalartAllmaras final : public Model {
 public:
     SpalartAllmaras(Case& problem, VectorField& velocity, const ScalarField& flux,
-                   ScalarField& effectiveViscosity, double density, double viscosity)
+                   ScalarField& effectiveViscosity, double density, double viscosity,
+             const OperatorOptions& hostMomentumOptions)
         : U(velocity), phi(flux), muEff(effectiveViscosity), rho(density), mu(viscosity),
-          nuTilda(problem.scalarField("nuTilda")),
-          wallDistance(problem.scalarField("wallDistance")),
-          mut(problem.createScalarField("mut", 0.0)),
-          relaxation(problem.solution().fraction("turbulenceRelaxation", 0.7)),
-          residualTolerance(problem.solution().positive("turbulenceTolerance", 1e-6)),
-          nuTildaMin(problem.physics().positive("saNuTildaMin", 1e-14)),
-          wallDistanceMin(problem.physics().positive("saWallDistanceMin", 1e-12)),
-          cb1(problem.physics().positive("saCb1", 0.1355)),
-          cb2(problem.physics().positive("saCb2", 0.622)),
-          sigma(problem.physics().positive("saSigma", 2.0 / 3.0)),
-          kappa(problem.physics().positive("saKappa", 0.41)),
-          cw2(problem.physics().positive("saCw2", 0.3)),
-          cw3(problem.physics().positive("saCw3", 2.0)),
-          cv1(problem.physics().positive("saCv1", 7.1)),
-          ct3(problem.physics().positive("saCt3", 1.2)),
-          ct4(problem.physics().positive("saCt4", 0.5)),
-          cw1(problem.physics().positive("saCw1",
-              cb1 / (kappa * kappa) + (1.0 + cb2) / sigma)),
-          momentumOptions(readEquationControl(problem, "momentum", velocity,
-              {"convection", "diffusion"}).spatial),
-          nuTildaControl(readEquationControl(problem, "nuTildaTransport", nuTilda, {"convection", "diffusion"})),
+          nuTilda(problem.load.scalarField("nuTilda")),
+          wallDistance(problem.load.scalarField("wallDistance")),
+          mut(problem.create.scalarField("mut", 0.0)),
+          relaxation(problem.read.solution("turbulence").number("relaxation")),
+          residualTolerance(problem.read.solution("convergence").number("turbulence")),
+          nuTildaMin(problem.read.physics().number("saNuTildaMin")),
+          wallDistanceMin(problem.read.physics().number("saWallDistanceMin")),
+          cb1(problem.read.physics().number("saCb1")),
+          cb2(problem.read.physics().number("saCb2")),
+          sigma(problem.read.physics().number("saSigma")),
+          kappa(problem.read.physics().number("saKappa")),
+          cw2(problem.read.physics().number("saCw2")),
+          cw3(problem.read.physics().number("saCw3")),
+          cv1(problem.read.physics().number("saCv1")),
+          ct3(problem.read.physics().number("saCt3")),
+          ct4(problem.read.physics().number("saCt4")),
+          cw1(problem.read.physics().number("saCw1")),
+          momentumOptions(hostMomentumOptions),
+          nuTildaEquation(problem.equation("nuTildaTransport", nuTilda, {"convection", "diffusion"})),
           nuTildaHistory(time::history(nuTilda))
     {
         mut.useCalculatedBoundary();
         muEff.useCalculatedBoundary();
         boundTransportField();
         updateViscosity();
-        problem.output(mut);
+        problem.output.select(mut);
     }
 
     const char* modelName() const override { return "Spalart-Allmaras"; }
     double tolerance() const override { return residualTolerance; }
+    double relaxationFactor() const override { return relaxation; }
 
-    void saveOld(double dt) override {
-        nuTildaHistory.save(nuTilda, dt);
+    void registerTimeState(time::HistoryGroup& histories) override {
+        histories.add(nuTilda, nuTildaHistory);
+        histories.trackForRollback(mut);
     }
 
-    TransportResult solveTransport() override {
-        const ScalarField previousNuTilda = nuTilda;
+    ScalarField transportKinematics() override {
         U.setBoundaryFlux(phi);
+        return math::map(math::grad(U, momentumOptions), vorticityMagnitude);
+    }
+
+    TransportResult solveTransport(const ScalarField& rotation) override {
+        const ScalarField previousNuTilda = nuTilda;
 
         // Closure functions, evaluated at the current nonlinear iterate.
         const double nu = mu / rho;
@@ -76,7 +83,6 @@ public:
         });
         const auto distance = math::max(wallDistance, wallDistanceMin);
         const auto inverseDistanceSquared = 1.0 / (distance * distance);
-        const auto rotation = math::map(math::grad(U, momentumOptions), vorticityMagnitude);
         // Existing positive S-tilde regularization; this is not SA-neg.
         const auto modifiedRotation = math::max(
             rotation + nuTilda * fv2 * inverseDistanceSquared / (kappa * kappa), 1e-30);
@@ -96,17 +102,17 @@ public:
             * nuTilda * inverseDistanceSquared;
         const auto netReactionRate = productionRate - destructionRate;
         const auto implicitDestruction = rho * math::max(-netReactionRate, 0.0);
-        const auto gradNuTilda = math::grad(nuTilda, nuTildaControl.spatial);
+        const auto gradNuTilda = math::grad(nuTilda, nuTildaEquation.options());
         const auto gradientSource = (rho * cb2 / sigma) * math::dot(gradNuTilda, gradNuTilda);
         const auto explicitSource = rho * math::max(netReactionRate, 0.0) * nuTilda
             + gradientSource;
         const auto diffusivity = (mu + rho * nuTilda) / sigma;
 
         // rho D(nuTilda)/Dt - div(diffusivity grad(nuTilda)) + sink = source.
-        auto nuTildaEquation = equ::createEquation(nuTilda, nuTildaControl);
+        nuTildaEquation.reset();
         equ::ddt(nuTildaEquation, rho, nuTildaHistory);
-        equ::div(nuTildaEquation, phi, rho, "convection");
-        equ::laplacian(nuTildaEquation, diffusivity, -1, "diffusion");
+        nuTildaEquation.convection(phi, rho);
+        nuTildaEquation.diffusion(diffusivity);
         equ::reaction(nuTildaEquation, implicitDestruction);
         equ::source(nuTildaEquation, explicitSource);
         const double transportResidual = diagnostics::relativeResidual(nuTildaEquation, nuTilda);
@@ -149,15 +155,16 @@ private:
     const double relaxation, residualTolerance, nuTildaMin, wallDistanceMin;
     const double cb1, cb2, sigma, kappa, cw2, cw3, cv1, ct3, ct4, cw1;
     const OperatorOptions momentumOptions;
-    const EquationControl nuTildaControl;
+    equ::Equation<double> nuTildaEquation;
     time::History<double> nuTildaHistory;
 };
 
 } // namespace
 
 Model* makeSpalartAllmaras(Case& problem, VectorField& velocity, const ScalarField& flux,
-                          ScalarField& effectiveViscosity, double density, double viscosity) {
-    return new SpalartAllmaras(problem, velocity, flux, effectiveViscosity, density, viscosity);
+                          ScalarField& effectiveViscosity, double density, double viscosity,
+             const OperatorOptions& hostMomentumOptions) {
+    return new SpalartAllmaras(problem, velocity, flux, effectiveViscosity, density, viscosity, hostMomentumOptions);
 }
 
 } // namespace babelsim::rans

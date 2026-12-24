@@ -1,0 +1,6 @@
+time euler
+
+equation transport {
+    convection upwind
+    diffusion orthogonal
+}

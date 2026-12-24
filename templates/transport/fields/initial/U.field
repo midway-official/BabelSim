@@ -1,0 +1,15 @@
+field U
+{
+    type vector
+    location cell
+    internal uniform (0 0 0)
+    boundary
+    {
+        xmin { type fixedValue value (0 0 0) }
+        xmax { type zeroGradient }
+        ymin { type fixedValue value (0 0 0) }
+        ymax { type fixedValue value (0 0 0) }
+        zmin { type fixedValue value (0 0 0) }
+        zmax { type fixedValue value (0 0 0) }
+    }
+}

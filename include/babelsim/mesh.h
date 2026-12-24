@@ -3,12 +3,13 @@
 #include "babelsim/vector.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace babelsim {
-namespace detail { struct MeshAccess; }
+namespace detail { struct MeshAccess; struct LeastSquaresCache; }
 
 using Index = std::int32_t;
 constexpr Index invalid_index = -1;
@@ -135,8 +136,10 @@ struct MeshPartitionInfo {
 struct Mesh {
 private:
     friend struct detail::MeshAccess;
+    template<typename> friend class Field;
     struct Storage {
         Index global_cell_count = 0;
+        Index global_face_count = 0;
         Index ghost_layers = 0;
         bool orthogonal_geometry = true;
 
@@ -156,6 +159,9 @@ private:
         MeshStorage<Index> face_owner;
         MeshStorage<Index> face_neighbour;
         MeshStorage<Index> face_patch;
+        // Dense slots for calculated traces, shared by all cell fields.
+        MeshStorage<Index> boundary_slot;
+        Index boundary_count = 0;
         MeshStorage<Vec3> face_centres;
         MeshStorage<Vec3> face_area_vectors;
         MeshStorage<Vec3> face_normals;
@@ -174,6 +180,7 @@ private:
         MeshStorage<Index> cell_ghost_depths;
         MeshStorage<Index> face_global_ids;
         MeshStorage<Index> face_owner_ranks;
+        std::shared_ptr<detail::LeastSquaresCache> least_squares_cache;
     } m_storage;
 
 public:
@@ -197,6 +204,7 @@ public:
     Index cellCount() const {
         return static_cast<Index>(m_storage.cell_face_offsets.size() - 1U);
     }
+    Index globalFaceCount() const { return m_storage.global_face_count; }
     Index globalCellCount() const { return m_storage.global_cell_count; }
     Index faceCount() const { return static_cast<Index>(m_storage.face_owner.size()); }
     MeshPartitionInfo partitionInfo() const;
@@ -278,7 +286,7 @@ private:
     Mesh& operator=(const Mesh&) = default;
     Mesh& operator=(Mesh&&) noexcept = default;
     void setPartition(
-        Index global_cells,
+        Index global_cells, Index global_faces,
         Index layers,
         std::vector<Index> cell_ids,
         std::vector<Index> cell_owners,

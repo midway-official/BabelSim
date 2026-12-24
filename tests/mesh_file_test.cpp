@@ -3,6 +3,8 @@
 
 #include "test_util.h"
 
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace babelsim;
@@ -42,6 +44,25 @@ int main() {
     require(concave.cellCount() == 1 && concave.faceCount() == 8 &&
                 near(concave.cellVolume(0), 3.0) && concave.facePoints(0).size() == 6,
             "native variable polygon mesh was not reconstructed");
+
+    const auto path = std::filesystem::path("build/mesh-token-test.mesh");
+    std::filesystem::create_directories(path.parent_path());
+    std::ifstream fixture("tests/data/babelsim_vertices.mesh");
+    std::string data((std::istreambuf_iterator<char>(fixture)), {});
+    const auto pos = data.find("0 0 0");
+    require(pos != std::string::npos, "missing mesh coordinate fixture");
+    std::ofstream(path) << data.substr(0, pos) << " +0.0e0\t0\r\n-0 " << data.substr(pos + 5);
+    require(near(readMeshFile(path).cellVolume(0), 1.0), "mesh token wrapping changed values");
+    for (const auto& invalid : {"1abc", "+-1", "nan", "inf", "1e9999"}) {
+        std::ofstream(path) << data.substr(0, pos) << invalid << data.substr(pos + 1);
+        bool rejected = false;
+        try { (void)readMeshFile(path); }
+        catch (const std::runtime_error& e) {
+            rejected = std::string(e.what()).find("vertex x") != std::string::npos;
+        }
+        require(rejected, "invalid mesh number was not rejected by the reader");
+    }
+    std::filesystem::remove(path);
 
     std::cout << "mesh_file_test: cells=" << mesh.cellCount()
               << " patches=" << detail::meshData(mesh).patches.size() << '\n';

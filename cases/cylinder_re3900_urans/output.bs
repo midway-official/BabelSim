@@ -1,4 +1,3 @@
-directory results
-timeName formal_dt0p01_tight
+run formal_dt0p01_tight
 writeInterval 25
 writeFields U p k omega mut

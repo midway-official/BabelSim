@@ -1,11 +1,13 @@
 #include "api.h"
 #include "babelsim/equ.h"
+#include "babelsim/application.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace babelsim::rans {
 namespace {
+const ModelRegistration registration("kEpsilon", "Standard k-epsilon transport.");
 
 // 2 dev(symm(grad U)):dev(symm(grad U)); kept local to this model.
 double strainSquared(const Tensor3& gradient) {
@@ -25,48 +27,54 @@ double strainSquared(const Tensor3& gradient) {
 class KEpsilon final : public Model {
 public:
     KEpsilon(Case& problem, VectorField& velocity, const ScalarField& flux,
-             ScalarField& effectiveViscosity, double density, double viscosity)
+             ScalarField& effectiveViscosity, double density, double viscosity,
+             const OperatorOptions& hostMomentumOptions)
         : U(velocity), phi(flux), muEff(effectiveViscosity), rho(density), mu(viscosity),
-          k(problem.scalarField("k")), epsilon(problem.scalarField("epsilon")),
-          mut(problem.createScalarField("mut", 0.0)),
-          relaxation(problem.solution().fraction("turbulenceRelaxation", 0.7)),
-          residualTolerance(problem.solution().positive("turbulenceTolerance", 1e-6)),
-          kMin(problem.physics().positive("kMin", 1e-12)),
-          epsilonMin(problem.physics().positive("epsilonMin", 1e-12)),
-          Cmu(problem.physics().positive("kEpsilonCmu", 0.09)),
-          C1(problem.physics().positive("kEpsilonC1", 1.44)),
-          C2(problem.physics().positive("kEpsilonC2", 1.92)),
-          sigmaK(problem.physics().positive("kEpsilonSigmaK", 1.0)),
-          sigmaEpsilon(problem.physics().positive("kEpsilonSigmaEpsilon", 1.3)),
-          momentumOptions(readEquationControl(problem, "momentum", velocity,
-              {"convection", "diffusion"}).spatial),
-          kControl(readEquationControl(problem, "kTransport", k, {"convection", "diffusion"})),
-          epsilonControl(readEquationControl(problem, "epsilonTransport", epsilon, {"convection", "diffusion"})),
+          k(problem.load.scalarField("k")), epsilon(problem.load.scalarField("epsilon")),
+          mut(problem.create.scalarField("mut", 0.0)),
+          relaxation(problem.read.solution("turbulence").number("relaxation")),
+          residualTolerance(problem.read.solution("convergence").number("turbulence")),
+          kMin(problem.read.physics().number("kMin")),
+          epsilonMin(problem.read.physics().number("epsilonMin")),
+          Cmu(problem.read.physics().number("kEpsilonCmu")),
+          C1(problem.read.physics().number("kEpsilonC1")),
+          C2(problem.read.physics().number("kEpsilonC2")),
+          sigmaK(problem.read.physics().number("kEpsilonSigmaK")),
+          sigmaEpsilon(problem.read.physics().number("kEpsilonSigmaEpsilon")),
+          momentumOptions(hostMomentumOptions),
+          kEquation(problem.equation("kTransport", k, {"convection", "diffusion"})),
+          epsilonEquation(problem.equation("epsilonTransport", epsilon, {"convection", "diffusion"})),
           kHistory(time::history(k)), epsilonHistory(time::history(epsilon))
     {
         mut.useCalculatedBoundary();
         muEff.useCalculatedBoundary();
         boundTransportFields();
         updateViscosity();
-        problem.output(mut);
+        problem.output.select(mut);
     }
 
     const char* modelName() const override { return "standard k-epsilon"; }
     double tolerance() const override { return residualTolerance; }
+    double relaxationFactor() const override { return relaxation; }
 
-    void saveOld(double dt) override {
-        kHistory.save(k, dt);
-        epsilonHistory.save(epsilon, dt);
+    void registerTimeState(time::HistoryGroup& histories) override {
+        histories.add(k, kHistory);
+        histories.add(epsilon, epsilonHistory);
+        histories.trackForRollback(mut);
     }
 
-    TransportResult solveTransport() override {
+    ScalarField transportKinematics() override {
+        U.setBoundaryFlux(phi);
+        return math::map(math::grad(U, momentumOptions), strainSquared);
+    }
+
+    TransportResult solveTransport(const ScalarField& strain) override {
         const ScalarField previousK = k;
         const ScalarField previousEpsilon = epsilon;
-        U.setBoundaryFlux(phi);
 
         // Freeze closure coefficients at the current nonlinear iterate.
         updateViscosity();
-        const auto production = mut * math::map(math::grad(U, momentumOptions), strainSquared);
+        const auto production = mut * strain;
         const auto kDiffusivity = mu + mut / sigmaK;
         const auto epsilonDiffusivity = mu + mut / sigmaEpsilon;
         const auto epsilonOverK = epsilon / math::max(k, kMin);
@@ -75,10 +83,10 @@ public:
         const auto epsilonProduction = C1 * production * epsilonOverK;
 
         // k: production on RHS; destruction linearized as rate * k on LHS.
-        auto kEquation = equ::createEquation(k, kControl);
+        kEquation.reset();
         equ::ddt(kEquation, rho, kHistory);
-        equ::div(kEquation, phi, rho, "convection");
-        equ::laplacian(kEquation, kDiffusivity, -1, "diffusion");
+        kEquation.convection(phi, rho);
+        kEquation.diffusion(kDiffusivity);
         equ::reaction(kEquation, kDestructionRate);
         equ::source(kEquation, production);
         const double kResidual = diagnostics::relativeResidual(kEquation, k);
@@ -88,10 +96,10 @@ public:
             return {{{"k", kSolve, kResidual, 0.0}}};
 
         // epsilon: use the same frozen closure state as the k equation.
-        auto epsilonEquation = equ::createEquation(epsilon, epsilonControl);
+        epsilonEquation.reset();
         equ::ddt(epsilonEquation, rho, epsilonHistory);
-        equ::div(epsilonEquation, phi, rho, "convection");
-        equ::laplacian(epsilonEquation, epsilonDiffusivity, -1, "diffusion");
+        epsilonEquation.convection(phi, rho);
+        epsilonEquation.diffusion(epsilonDiffusivity);
         equ::reaction(epsilonEquation, epsilonDestructionRate);
         equ::source(epsilonEquation, epsilonProduction);
         const double epsilonResidual = diagnostics::relativeResidual(epsilonEquation, epsilon);
@@ -133,15 +141,16 @@ private:
     const double relaxation, residualTolerance, kMin, epsilonMin;
     const double Cmu, C1, C2, sigmaK, sigmaEpsilon;
     const OperatorOptions momentumOptions;
-    const EquationControl kControl, epsilonControl;
+    equ::Equation<double> kEquation, epsilonEquation;
     time::History<double> kHistory, epsilonHistory;
 };
 
 } // namespace
 
 Model* makeKEpsilon(Case& problem, VectorField& velocity, const ScalarField& flux,
-                   ScalarField& effectiveViscosity, double density, double viscosity) {
-    return new KEpsilon(problem, velocity, flux, effectiveViscosity, density, viscosity);
+                   ScalarField& effectiveViscosity, double density, double viscosity,
+             const OperatorOptions& hostMomentumOptions) {
+    return new KEpsilon(problem, velocity, flux, effectiveViscosity, density, viscosity, hostMomentumOptions);
 }
 
 } // namespace babelsim::rans

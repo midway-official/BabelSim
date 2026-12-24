@@ -1,3 +1,2 @@
-directory results
-timeName final
+run baseline
 writeInterval 1

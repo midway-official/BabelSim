@@ -1,5 +1,6 @@
 #include "api.h"
 #include "babelsim/equ.h"
+#include "babelsim/application.h"
 #include "babelsim/monitor.h"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 
 namespace babelsim::rans {
 namespace {
+const ModelRegistration registration("kOmega", "Wilcox k-omega transport.");
 
 // 2 dev(symm(grad U)):dev(symm(grad U)); kept local to this model.
 double strainSquared(const Tensor3& gradient) {
@@ -26,77 +28,87 @@ double strainSquared(const Tensor3& gradient) {
 class KOmega final : public Model {
 public:
     KOmega(Case& problem, VectorField& velocity, const ScalarField& flux,
-             ScalarField& effectiveViscosity, double density, double viscosity)
+             ScalarField& effectiveViscosity, double density, double viscosity,
+             const OperatorOptions& hostMomentumOptions)
         : U(velocity), phi(flux), muEff(effectiveViscosity), rho(density), mu(viscosity),
-          k(problem.scalarField("k")), omega(problem.scalarField("omega")),
-          mut(problem.createScalarField("mut", 0.0)),
-          relaxation(problem.solution().fraction("turbulenceRelaxation", 0.7)),
-          residualTolerance(problem.solution().positive("turbulenceTolerance", 1e-6)),
-          kMin(problem.physics().positive("kMin", 1e-12)),
-          omegaMin(problem.physics().positive("omegaMin", 1e-12)),
-          viscosityRatioMax(problem.physics().positive("maxTurbulentViscosityRatio", 1e5)),
-          betaStar(problem.physics().positive("kOmegaBetaStar", 0.09)),
-          beta(problem.physics().positive("kOmegaBeta", 3.0 / 40.0)),
-          gamma(problem.physics().positive("kOmegaGamma", 5.0 / 9.0)),
-          sigmaK(problem.physics().positive("kOmegaSigmaK", 0.5)),
-          sigmaOmega(problem.physics().positive("kOmegaSigmaOmega", 0.5)),
-          momentumOptions(readEquationControl(problem, "momentum", velocity,
-              {"convection", "diffusion"}).spatial),
-          kControl(readEquationControl(problem, "kTransport", k, {"convection", "diffusion"})),
-          omegaControl(readEquationControl(problem, "omegaTransport", omega, {"convection", "diffusion"})),
+          k(problem.load.scalarField("k")), omega(problem.load.scalarField("omega")),
+          mut(problem.create.scalarField("mut", 0.0)),
+          relaxation(problem.read.solution("turbulence").number("relaxation")),
+          residualTolerance(problem.read.solution("convergence").number("turbulence")),
+          kMin(problem.read.physics().number("kMin")),
+          omegaMin(problem.read.physics().number("omegaMin")),
+          viscosityRatioMax(problem.read.physics().number("maxTurbulentViscosityRatio")),
+          betaStar(problem.read.physics().number("kOmegaBetaStar")),
+          beta(problem.read.physics().number("kOmegaBeta")),
+          gamma(problem.read.physics().number("kOmegaGamma")),
+          sigmaK(problem.read.physics().number("kOmegaSigmaK")),
+          sigmaOmega(problem.read.physics().number("kOmegaSigmaOmega")),
+          momentumOptions(hostMomentumOptions),
+          kEquation(problem.equation("kTransport", k, {"convection", "diffusion"})),
+          omegaEquation(problem.equation("omegaTransport", omega, {"convection", "diffusion"})),
           kHistory(time::history(k)), omegaHistory(time::history(omega))
     {
         mut.useCalculatedBoundary();
         muEff.useCalculatedBoundary();
+        k.setBoundaryFlux(phi);
+        omega.setBoundaryFlux(phi);
         boundTransportFields();
         updateViscosity();
-        problem.output(mut);
+        problem.output.select(mut);
     }
 
     const char* modelName() const override { return "Wilcox1988m k-omega"; }
     double tolerance() const override { return residualTolerance; }
+    double relaxationFactor() const override { return relaxation; }
 
-    void saveOld(double dt) override {
-        correction = 0;
-        kHistory.save(k, dt);
-        omegaHistory.save(omega, dt);
+    void registerTimeState(time::HistoryGroup& histories) override {
+        histories.add(k, kHistory);
+        histories.add(omega, omegaHistory);
+        histories.trackForRollback(mut);
+        histories.watch(correction);
+        histories.watch(boundedOmegaCells);
+    }
+    void beginStep() override { correction = 0; }
+
+    ScalarField transportKinematics() override {
+        U.setBoundaryFlux(phi);
+        return math::map(math::grad(U, momentumOptions), strainSquared);
     }
 
-    TransportResult solveTransport() override {
+    TransportResult solveTransport(const ScalarField& strain) override {
         boundedOmegaCells = 0.0;
         const ScalarField previousK = k;
         const ScalarField previousOmega = omega;
-        U.setBoundaryFlux(phi);
 
         // Freeze closure coefficients at the current nonlinear iterate.
         updateViscosity();
-        const auto production = mut * math::map(math::grad(U, momentumOptions), strainSquared);
-        const auto kDiffusivity = mu + sigmaK * mut;
-        const auto omegaDiffusivity = mu + sigmaOmega * mut;
-        const auto omegaDestructionRate = beta * rho * omega;
+        const auto production = mut * strain;
+        const auto kDiffusivity = math::map(mut, [&](double value) { return mu + sigmaK * value; });
+        const auto omegaDiffusivity =
+            math::map(mut, [&](double value) { return mu + sigmaOmega * value; });
         const auto omegaProduction = gamma * production * omega / math::max(k, kMin);
 
         // Solve omega first, then use its new value in k's implicit sink.
         // Production and diffusivity stay frozen for this segregated update.
-        auto omegaEquation = equ::createEquation(omega, omegaControl);
+        omegaEquation.reset();
         equ::ddt(omegaEquation, rho, omegaHistory);
-        equ::div(omegaEquation, phi, rho, "convection");
-        equ::laplacian(omegaEquation, omegaDiffusivity, -1, "diffusion");
-        equ::reaction(omegaEquation, omegaDestructionRate);
+        omegaEquation.convection(phi, rho);
+        omegaEquation.diffusion(omegaDiffusivity);
+        equ::reaction(omegaEquation, omega, beta * rho);
         equ::source(omegaEquation, omegaProduction);
         const double omegaResidual = diagnostics::relativeResidual(omegaEquation, omega);
         equ::relax(omegaEquation, previousOmega, relaxation);
         const auto omegaSolve = equ::solve(omegaEquation);
         if (!diagnostics::all(omegaSolve.healthy()))
             return {{{"omega", omegaSolve, omegaResidual, 0.0}}};
-        const double rawOmegaMin = -math::max(-omega);
+        const double rawOmegaMin = math::min(omega);
         boundOmega();
 
-        auto kEquation = equ::createEquation(k, kControl);
+        kEquation.reset();
         equ::ddt(kEquation, rho, kHistory);
-        equ::div(kEquation, phi, rho, "convection");
-        equ::laplacian(kEquation, kDiffusivity, -1, "diffusion");
-        equ::reaction(kEquation, betaStar * rho * omega);
+        kEquation.convection(phi, rho);
+        kEquation.diffusion(kDiffusivity);
+        equ::reaction(kEquation, omega, betaStar * rho);
         equ::source(kEquation, production);
         const double kResidual = diagnostics::relativeResidual(kEquation, k);
         equ::relax(kEquation, previousK, relaxation);
@@ -104,7 +116,7 @@ public:
         if (!diagnostics::all(kSolve.healthy()))
             return {{{"omega", omegaSolve, omegaResidual, 0.0}, {"k", kSolve, kResidual, 0.0}}};
 
-        const double rawKMin = -math::max(-k);
+        const double rawKMin = math::min(k);
         // Bound unknowns, then publish the viscosity for the next momentum solve.
         boundTransportFields();
         updateViscosity();
@@ -126,9 +138,7 @@ public:
 
 private:
     void boundTransportFields() {
-        k.setBoundaryFlux(phi);
-        omega.setBoundaryFlux(phi);
-        k = math::max(k, kMin);
+        k.evaluate(k, [&](double value) { return std::max(value, kMin); });
         boundOmega();
     }
 
@@ -139,14 +149,16 @@ private:
             math::sum(fieldBinary(omega, k, [&](double w, double energy) {
                 return w < std::max(omegaMin, rho * energy / (viscosityRatioMax * mu)) ? 1.0 : 0.0;
             })));
-        omega = fieldBinary(omega, k, [&](double w, double energy) {
+        omega.evaluate(omega, k, [&](double w, double energy) {
             return std::max({w, omegaMin, rho * energy / (viscosityRatioMax * mu)});
         });
     }
 
     void updateViscosity() {
-        mut = rho * k / math::max(omega, omegaMin);
-        muEff = mu + mut;
+        mut.evaluate(k, omega, [&](double energy, double frequency) {
+            return rho * energy / std::max(frequency, omegaMin);
+        });
+        muEff.evaluate(mut, [&](double value) { return mu + value; });
     }
 
     VectorField& U;
@@ -159,7 +171,7 @@ private:
     const double relaxation, residualTolerance, kMin, omegaMin, viscosityRatioMax;
     const double betaStar, beta, gamma, sigmaK, sigmaOmega;
     const OperatorOptions momentumOptions;
-    const EquationControl kControl, omegaControl;
+    equ::Equation<double> kEquation, omegaEquation;
     time::History<double> kHistory, omegaHistory;
     int correction = 0;
     double boundedOmegaCells = 0.0;
@@ -168,8 +180,9 @@ private:
 } // namespace
 
 Model* makeKOmega(Case& problem, VectorField& velocity, const ScalarField& flux,
-                   ScalarField& effectiveViscosity, double density, double viscosity) {
-    return new KOmega(problem, velocity, flux, effectiveViscosity, density, viscosity);
+                   ScalarField& effectiveViscosity, double density, double viscosity,
+             const OperatorOptions& hostMomentumOptions) {
+    return new KOmega(problem, velocity, flux, effectiveViscosity, density, viscosity, hostMomentumOptions);
 }
 
 } // namespace babelsim::rans

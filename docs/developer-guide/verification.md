@@ -20,11 +20,14 @@
 
 | 命令 | 内容 |
 | --- | --- |
-| `make test-architecture` | include 闭包、公开头与 Physics 分层边界 |
+| `make test-architecture` | 项目头依赖闭包、各层依赖方向、公开头与外部库隔离、反例检查 |
+| `make test-environment` | Xilinx/Vitis 主机库隔离、保留用户库路径和空主机 PATH 恢复 |
 | `make petsc-check` | 实际 PETSc/Hypre 后端的 1/2/4 rank 检查 |
 | `make test` | 架构与串行单元/契约测试 |
 | `make test-workflow` | 新求解器工作流、Case 编程、时间序列、后处理 |
 | `make test-external` | 仓库外公开 include 编译/链接与负向 API 检查 |
+| `make test-backend` | 无 PETSc 的替换后端构建正式 CLI，并运行 Heat 工作流 |
+| `make test-case-templates` | 配置预检查、初始化绑定、JSON/Markdown 和教程模板 |
 | `make test-rans` | RANS 方程、模型常数和执行 |
 | `make test-scalar-time` | 实际热/输运 Euler/BDF2 时间阶 |
 | `make test-simple-parallel` | SIMPLE 系列案例串并行一致性 |
@@ -32,10 +35,11 @@
 | `make test-mpi-heat` | 正式 heat 串并行字段比较 |
 | `make test-mpi-poiseuille` | 正式 SIMPLE 1/2/4 rank 与几何导出 |
 | `make test-piso-coupling` | PISO 耦合误差、校正与接受判据专用检查 |
+| `make test-simple-correctors` | 稳态与瞬态 SIMPLE 最低次数、连续性阈值和校正上限检查 |
 | `make validate-cavity` | 方腔参考验证 |
 | `make validate-poiseuille` | 通道解析参考验证 |
 
-`make test-full` 顺序执行 test、workflow、external、rans、scalar-time、simple-parallel、mpi、mpi-poiseuille。PISO 专用 test-piso-coupling **不包含**在此汇总中，需要单独执行。`make validate` 组合 test 与方腔/通道入口，不等于完整 test-full。
+`make test-full` 顺序执行 test、workflow、external、backend、case-templates、piso-coupling、simple-correctors、rans、scalar-time、simple-parallel、mpi、mpi-poiseuille。`make validate` 组合 test 与方腔/通道物理验证入口。
 
 生产测试与求解任务逐组顺序运行，避免不同组写同一个 case 的结果。构建可以用 -j，不应将多个共享结果目录的测试组并行执行。命令与覆盖以[Makefile](../../Makefile)和[tests](../../tests/)为准。
 

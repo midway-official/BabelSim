@@ -43,15 +43,25 @@ P_FIELD = """field p
 }
 """
 
-COMMON_METHODS = """equation.momentum.interpolation linear
-equation.momentum.gradient greenGauss
-equation.momentum.convection upwind
-equation.momentum.diffusion orthogonal
-equation.pressureCorrection.interpolation linear
-equation.pressureCorrection.gradient greenGauss
-equation.pressureCorrection.convection upwind
-equation.pressureCorrection.diffusion orthogonal
+COMMON_METHODS = """equation momentum {
+    interpolation linear
+    gradient greenGauss
+    convection upwind
+    diffusion orthogonal
+}
+
+equation pressureCorrection {
+    interpolation linear
+    gradient greenGauss
+    convection upwind
+    diffusion orthogonal
+}
 """
+
+
+def block(name: str, entries: list[tuple[str, object]]) -> str:
+    body = "".join(f"    {key} {value}\n" for key, value in entries)
+    return f"{name} {{\n{body}}}\n"
 
 
 def main() -> int:
@@ -95,34 +105,43 @@ def main() -> int:
     numerics.mkdir(exist_ok=True)
     if args.solver == "simple":
         methods = "time steady\n" + COMMON_METHODS
-        solution = (
-            f"maxIterations {args.max_iterations}\nvelocityRelaxation 0.5\npressureRelaxation 0.3\n"
-            "continuityTolerance 1e-7\nvelocityTolerance 1e-6\n"
-            "momentumTolerance 1e-6\npressureCorrectionTolerance 1e-6\n"
-            "equation.momentum.kspType bcgs\nequation.momentum.pcType bjacobi\n"
-            "equation.momentum.absoluteTolerance 1e-14\n"
-            "equation.momentum.relativeTolerance 1e-8\nequation.momentum.maxIterations 1000\n"
-            "equation.pressureCorrection.kspType cg\nequation.pressureCorrection.pcType hypre\n"
-            "equation.pressureCorrection.absoluteTolerance 1e-14\n"
-            "equation.pressureCorrection.relativeTolerance 1e-7\n"
-            "equation.pressureCorrection.maxIterations 1200\n")
+        solution = "".join((
+            block("coupling", [("maxIterations", args.max_iterations),
+                                ("velocityRelaxation", 0.5),
+                                ("pressureRelaxation", 0.3)]),
+            block("convergence", [("continuity", "1e-7"), ("velocity", "1e-6"),
+                                   ("momentum", "1e-6"), ("pressureCorrection", "1e-6")]),
+            block("linearSolver momentum", [("method", "bicgstab"),
+                                              ("preconditioner", "blockJacobi"),
+                                              ("absoluteTol", "1e-14"),
+                                              ("relativeTol", "1e-8"),
+                                              ("maxIterations", 1000)]),
+            block("linearSolver pressureCorrection", [("method", "cg"),
+                                                       ("preconditioner", "hypre"),
+                                                       ("absoluteTol", "1e-14"),
+                                                       ("relativeTol", "1e-7"),
+                                                       ("maxIterations", 1200)])))
         control = "startTime 0\nendTime 0\ndeltaT 1\n"
-        output = "directory results\ntimeName final\nwriteFields U p\n"
+        output = "directory results\nrun final\nwriteFields U p\n"
     else:
         methods = "time euler\n" + COMMON_METHODS
-        solution = (
-            "maxIterations 1\nnCorrectors 2\nnonOrthogonalCorrections 0\n"
-            "velocityRelaxation 1\ncontinuityTolerance 1e-7\nvelocityTolerance 1e-7\n"
-            "momentumTolerance 1e-6\npressureCorrectionTolerance 1e-7\n"
-            "equation.momentum.kspType bcgs\nequation.momentum.pcType bjacobi\n"
-            "equation.momentum.absoluteTolerance 1e-12\n"
-            "equation.momentum.relativeTolerance 1e-8\nequation.momentum.maxIterations 1000\n"
-            "equation.pressureCorrection.kspType cg\nequation.pressureCorrection.pcType hypre\n"
-            "equation.pressureCorrection.absoluteTolerance 1e-13\n"
-            "equation.pressureCorrection.relativeTolerance 1e-8\n"
-            "equation.pressureCorrection.maxIterations 1200\n")
+        solution = "".join((
+            block("coupling", [("maxIterations", 1), ("nCorrectors", 2),
+                                ("nonOrthogonalCorrections", 0), ("velocityRelaxation", 1)]),
+            block("convergence", [("continuity", "1e-7"), ("velocity", "1e-7"),
+                                   ("momentum", "1e-6"), ("pressureCorrection", "1e-7")]),
+            block("linearSolver momentum", [("method", "bicgstab"),
+                                              ("preconditioner", "blockJacobi"),
+                                              ("absoluteTol", "1e-12"),
+                                              ("relativeTol", "1e-8"),
+                                              ("maxIterations", 1000)]),
+            block("linearSolver pressureCorrection", [("method", "cg"),
+                                                       ("preconditioner", "hypre"),
+                                                       ("absoluteTol", "1e-13"),
+                                                       ("relativeTol", "1e-8"),
+                                                       ("maxIterations", 1200)])))
         control = "startTime 0\nendTime 0.01\ndeltaT 0.01\n"
-        output = "directory results\ntimeName final\nwriteInterval 1\nwriteFields U p\n"
+        output = "directory results\nrun final\nwriteInterval 1\nwriteFields U p\n"
     (numerics / "methods.bs").write_text(methods, encoding="utf-8")
     (numerics / "solution.bs").write_text(solution, encoding="utf-8")
     (case / "control.bs").write_text(control, encoding="utf-8")

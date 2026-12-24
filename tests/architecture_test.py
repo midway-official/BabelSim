@@ -6,6 +6,22 @@ ROOT = Path(__file__).resolve().parents[1]
 files = sorted(path for folder in (ROOT / "include", ROOT / "src")
                for path in folder.rglob("*") if path.suffix in (".h", ".cpp"))
 texts = {path: path.read_text() for path in files}
+
+
+# Check each external header independently. A local Eigen kernel may not import MPI.
+def check_external(path, name):
+    if re.search(r"(?:^|/)(?:mpi\w*\.h|mpich/|mpi/)", name, re.I):
+        assert (path.is_relative_to(ROOT / "src/parallel") or
+                path.is_relative_to(ROOT / "src/backend") or
+                path == ROOT / "src/runtime/application.cpp"), (path, name)
+    if re.search(r"(?:^|/)petsc", name, re.I):
+        assert path.is_relative_to(ROOT / "src/backend"), (path, name)
+    if re.search(r"(?:^|/)Eigen/", name):
+        assert path == ROOT / "src/discretization/gradients.cpp", (path, name)
+    if name == "metis.h":
+        assert path.is_relative_to(ROOT / "src/parallel"), (path, name)
+
+
 edges = {}
 for path, text in texts.items():
     dependencies = set()
@@ -13,7 +29,8 @@ for path, text in texts.items():
         candidates = [directory / name for directory in (path.parent, ROOT / "include", ROOT / "src")]
         target = next((candidate.resolve() for candidate in candidates if candidate.is_file()), None)
         if target is None and delimiter == '<' and not name.startswith(("babelsim/", "internal/")):
-            continue  # 标准库/系统头不属于项目依赖图。
+            check_external(path, name)
+            continue
         assert target in texts, (path, "unresolved project include", name)
         dependencies.add(target)
     edges[path] = dependencies
@@ -48,19 +65,24 @@ assert not re.search(r'\b(?:createFaceField|loadMethods|bool\s+loop\s*\()',
 for path, text in texts.items():
     assert not re.search(r'\b(?:fvm|fvc)\s*::|namespace\s+(?:fvm|fvc)\b|'
                          r'babelsim/(?:fvm|fvc)\.h|\b(?:FvmTermKind|ScalarFvmTerm|VectorFvmTerm)\b', text), path
+# Named fields are borrowed from Case. Do not silently copy them with plain auto.
+# This deliberately allows explicit snapshots (const ScalarField old = U) and
+# value results from mathematical expressions.
+field_borrow = re.compile(
+    r"\bauto\s+\w+\s*=\s*\w+\s*\.\s*(?:load|create|fields)\s*\.", re.S)
+for folder in (ROOT / "src/physics", ROOT / "docs/examples", ROOT / "tests/external"):
+    for path in folder.rglob("*.cpp"):
+        assert not field_borrow.search(path.read_text()), (path, "use auto& for Case fields")
 for name in ("mesh.h", "field.h"):
     assert all(path.name in {"mesh.h", "field.h", "vector.h"}
                for path in closures[ROOT / "include/babelsim" / name]), name
 
 implementation_headers = {
-    "runtime.h", "parallel.h", "mpi_support.h", "discrete_equation.h", "operators.h",
+    "runtime.h", "parallel.h", "mpi_support.h", "parallel_writer.h",
+    "discrete_equation.h", "operators.h",
 }
-for name in ("case.h", "solver.h", "math.h", "equ.h", "application.h", "postprocess.h",
-             "result_reader.h", "monitor.h", "geometry.h"):
-    for path in closures[ROOT / "include/babelsim" / name]:
-        assert path.name not in implementation_headers, (name, path)
-        assert not re.search(r'#include\s*[<"](?:mpi|Eigen)', texts[path]), path
-
+for name in implementation_headers:
+    assert not (ROOT / "include/babelsim" / name).exists(), name
 # include/ 自身提供全部项目头依赖，不能偷偷要求使用者再添加 -Isrc。
 for path in (ROOT / "include").rglob("*.h"):
     assert all(dependency.is_relative_to(ROOT / "include")
@@ -77,7 +99,6 @@ for path in (ROOT / "src/physics").glob("*/main.cpp"):
 for path in (ROOT / "src/apps").glob("*.cpp"):
     for dependency in closures[path]:
         assert dependency.name not in implementation_headers, (path, dependency)
-        assert not re.search(r'#include\s*[<"](?:mpi|Eigen)', texts[dependency]), dependency
     assert not re.search(r'MPI_|ParallelContext|HaloExchange|\.data\(|std::ofstream|'
                          r'face_vertices|owned_cells', texts[path]), path
 
@@ -94,31 +115,75 @@ assert all(path.name != "runtime.h" for path in
 fvm_execution = ROOT / "src/discretization/fvm_execution.cpp"
 fvm_dependencies = closures[fvm_execution]
 assert ROOT / "src/internal/compute_backend.h" in fvm_dependencies
-for name in ("parallel.h", "mpi_support.h"):
-    assert all(path.name != name for path in fvm_dependencies), name
-assert not any(re.search(r'#include\s*[<"](?:mpi|Eigen)', texts[path])
-               for path in fvm_dependencies)
 backend = closures[ROOT / "src/backend/petsc_backend.cpp"]
 assert any(path.name == "compute_backend.h" for path in backend)
 assert any(path.name == "petsc_linear_system.h" for path in backend)
 assert any(path.name == "parallel.h" for path in backend)
 assert "MatSetPreallocationCOO" in texts[ROOT / "src/backend/petsc_linear_system.cpp"]
 assert "KSPSolve" in texts[ROOT / "src/backend/petsc_linear_system.cpp"]
-compute_contract = closures[ROOT / "src/internal/compute_backend.h"]
-assert not any(path.name.startswith("petsc_") for path in compute_contract)
-assert not any(re.search(r'#include\s*[<"](?:mpi|Eigen)', texts[path])
-               for path in compute_contract)
 assert not (ROOT / "src/discretization/assembly.cpp").exists()
 assert (ROOT / "src/backend/petsc_assembly_plan.cpp").exists()
 
-# 底层不能导入 Solver 或它的私有状态；不存在 SIMPLE 专用的跨层桥接。
+# A dependency reached through another header is still a dependency of the caller.
+# Core data, execution contracts, and local kernels cannot import a concrete backend.
+allowed_private = {
+    "apps": set(),
+    "core": {"core", "internal"},
+    "geometry": {"geometry", "core", "internal"},
+    "internal": {"internal"},
+    "parallel": {"parallel", "internal"},
+    "backend": {"backend", "parallel", "internal"},
+    "discretization": {"discretization", "internal"},
+    "runtime": {"runtime", "internal", "io", "parallel"},
+    "io": {"io", "internal", "parallel"},
+}
+core_headers = {"mesh.h", "field.h", "vector.h", "geometry.h", "solver_control.h"}
+local_headers = core_headers | {"equ.h", "equation_control.h", "math.h", "methods.h",
+                                "solver.h", "time.h", "time_discretization.h", "history.h"}
+storage_headers = {"field_access.h", "mesh_access.h", "boundary_evaluation.h"}
+
+
+def check_dependency(path, dependency):
+    if dependency == path:
+        return
+    layer = path.relative_to(ROOT / "src").parts[0]
+    if dependency.is_relative_to(ROOT / "include"):
+        if layer in {"core", "geometry", "internal", "parallel", "backend"}:
+            assert dependency.name in core_headers, (path, dependency)
+        if layer == "discretization":
+            assert dependency.name in local_headers, (path, dependency)
+        return
+    target = dependency.relative_to(ROOT / "src").parts[0]
+    assert target in allowed_private[layer], (path, dependency)
+    if layer in {"core", "geometry", "parallel"} and target == "internal":
+        assert dependency.name in storage_headers, (path, dependency)
+    if path.name == "compute_backend.h":
+        assert dependency.name == "discrete_equation.h", (path, dependency)
+    if layer in {"backend", "io"}:
+        assert dependency.name != "fvm_execution.h", (path, dependency)
+
+
 for path in files:
-    if path.is_relative_to(ROOT / "src") and path.relative_to(ROOT / "src").parts[0] in {
-            "core", "discretization", "algebra", "backend", "runtime", "parallel", "io"}:
+    if path.is_relative_to(ROOT / "src") and not path.is_relative_to(ROOT / "src/physics"):
         for dependency in closures[path]:
-            assert not dependency.is_relative_to(ROOT / "src/physics"), (path, dependency)
-            assert not dependency.is_relative_to(ROOT / "src/apps"), (path, dependency)
-            assert dependency.name not in {"simple.h", "simple_control.h"}, (path, dependency)
+            check_dependency(path, dependency)
+
+for check, caller, dependency in (
+    (check_external, "include/babelsim/solver.h", "petscsys.h"),
+    (check_external, "src/internal/compute_backend.h", "mpi.h"),
+    (check_external, "src/discretization/gradients.cpp", "mpi.h"),
+    (check_external, "src/discretization/field_math.cpp", "Eigen/Core"),
+    (check_dependency, "src/backend/petsc_backend.cpp", ROOT / "src/runtime/runtime.h"),
+    (check_dependency, "src/parallel/distributed_mesh.cpp", ROOT / "include/babelsim/mesh_io.h"),
+    (check_dependency, "src/io/mesh_reader.cpp", ROOT / "src/discretization/operators.h"),
+    (check_dependency, "src/discretization/diagnostics.cpp", ROOT / "src/parallel/parallel.h"),
+):
+    try:
+        check(ROOT / caller, dependency)
+    except AssertionError:
+        continue
+    raise AssertionError((caller, "accepted forbidden dependency", dependency))
+
 assert not (ROOT / "src/internal/simple_discretization.h").exists()
 assert not (ROOT / "src/discretization/simple_discretization.cpp").exists()
 
@@ -149,8 +214,8 @@ for body, dependency in (
     ('detail::meshData(m_U.mesh());', None),
     ('m_U.mutableData();', None),
     ('', ROOT / "src/internal/field_access.h"),
-    ('', ROOT / "include/babelsim/runtime.h"),
-    ('', ROOT / "include/babelsim/operators.h"),
+    ('', ROOT / "src/runtime/runtime.h"),
+    ('', ROOT / "src/discretization/operators.h"),
 ):
     try:
         check_solver(momentum, texts[momentum] + body,
@@ -164,25 +229,29 @@ for path in list((ROOT / "src/physics").glob("*/main.cpp")) + [
         ROOT / "tests/examples/coupled_scalar.cpp", ROOT / "tests/external/solver.cpp"]:
     assert not re.search(r'MPI_|ParallelContext|HaloExchange|mutableData|\.data\(|'
                          r'RunTime|SparseAssembly', path.read_text()), path
-# Each SIMPLE is a self-contained program, not a shared algorithm wrapper.
+# Each solver owns its complete algorithm in one main.cpp file. Runtime validation
+# gathers only the parameters, fields and equation terms used by that function.
 for module in ("simple", "transient_simple", "piso"):
     assert sorted(p.name for p in (ROOT / "src/physics" / module).iterdir()) == ["main.cpp"]
     text = texts[ROOT / "src/physics" / module / "main.cpp"]
-    assert "equ::solve" in text and "for (int iter" in text
+    assert (re.search(r"(?:\.solve\(|equ::solve\()", text)) and "problem.equation(" in text
     assert "solveIncompressible" not in text
     if module == "piso":
         # Total-pressure Rhie-Chow form: pressure-free HbyA plus temporal
         # correction, then the flux of the actual assembled pressure matrix.
         assert "math::flux(HbyA, pressureOptions)" in text
-        assert "equ::faceFlux(pressureEquation, p)" in text
+        assert "equ::ScalarDiffusion pressureEquation" in text
+        assert "phi = phiH + pressureEquation.faceFlux()" in text
         assert "rAUf * temporalFlux" in text
     else:
         assert re.search(r"math::interpolate\(rAU \* gradP(?:, pressureOptions)?\)", text)
     assert "coupling::" not in text
 assert "while (time.value() < time.end())" in texts[ROOT / "src/physics/transient_simple/main.cpp"]
+for path, text in texts.items():
+    assert not re.search(r"\b(?:ModuleDescription|ConfigurationDescription|read\.config\()", text), path
 # The model contract has no data or transport implementation.
 model_api = texts[ROOT / "src/physics/RANS/api.h"]
-assert "virtual TransportResult solveTransport() = 0" in model_api
+assert "virtual TransportResult solveTransport(const ScalarField& kinematics) = 0" in model_api
 assert "equ::" not in model_api
 for name in ("k_omega", "k_epsilon", "spalart_allmaras"):
     text = texts[ROOT / "src/physics/RANS" / (name + ".cpp")]
@@ -195,17 +264,13 @@ for name in ("thermal.h", "transport.h", "simple.h", "simple_control.h",
 # Runtime is silent; Physics chooses when to call an opt-in IO reporter.
 for path in (ROOT / "src/runtime").glob("*.cpp"):
     assert not re.search(r'std::(?:cout|cerr|clog)|\b(?:printf|fprintf|puts)\s*\(', texts[path]), path
-assert not re.search(r'std::(?:cout|cerr|clog)|reportPerformance', texts[ROOT / "src/io/case.cpp"])
-for path in (ROOT / "include/babelsim/monitor.h", ROOT / "src/io/monitor.cpp"):
+for path in (ROOT / "include/babelsim/monitor.h", ROOT / "src/io/monitor.cpp",
+             ROOT / "src/runtime/monitor.cpp"):
     assert not re.search(r'SimpleProgress|SimpleControl|rans::|relativeResidual|tolerance|\.converged\(',
                          re.sub(r'//[^\n]*', '', texts[path])), path
 for path in (ROOT / "src/physics").rglob("*.cpp"):
     assert not re.search(r'\beqn::|\.loop\s*\(|diagnostics::report', texts[path]), path
     assert not re.search(r'std::(?:cout|cerr|clog)|primaryProcess\s*\(|return\s+[02]\s*;', texts[path]), path
     assert not re.search(r'math::(?:copy|history|saveOld|createHomogeneousField)|equ::response', texts[path]), path
-for name in ("procedural_equation.cpp", "field_math.cpp"):
-    dependencies = closures[ROOT / "src/discretization" / name]
-    assert all(path.name not in {"runtime.h", "parallel.h", "mpi_support.h", "assembly.h"}
-               for path in dependencies), name
 
 print(f"architecture_test: {len(files)} sources/headers, acyclic includes and layer boundaries passed")

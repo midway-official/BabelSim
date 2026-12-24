@@ -1,26 +1,34 @@
-maxIterations 10000
-velocityRelaxation 0.29999999999999999
-pressureRelaxation 0.25
-continuityTolerance 1e-8
-# 此案例用于后端吞吐/并行基准，不替代收紧外迭代容差后的精度验证。
-# 该阈值使 1/2/4 rank 均在十分钟内完成，且三个进程数执行近似相同的外迭代工作量。
-velocityTolerance 8e-4
-# momentum
-equation.momentum.kspType bcgs
-equation.momentum.pcType gamg
-equation.momentum.absoluteTolerance 1e-10
-equation.momentum.relativeTolerance 1e-4
-equation.momentum.maxIterations 1000
-equation.momentum.amgMaxLevels 12
-equation.momentum.amgCoarseSize 48
-equation.momentum.amgSmoothingSteps 1
+coupling {
+    maxIterations 10000
+    velocityRelaxation 0.29999999999999999
+    pressureRelaxation 0.25
+}
 
-# pressureCorrection
-equation.pressureCorrection.kspType bcgs
-equation.pressureCorrection.pcType gamg
-equation.pressureCorrection.absoluteTolerance 1e-10
-equation.pressureCorrection.relativeTolerance 1e-4
-equation.pressureCorrection.maxIterations 1000
-equation.pressureCorrection.amgMaxLevels 12
-equation.pressureCorrection.amgCoarseSize 48
-equation.pressureCorrection.amgSmoothingSteps 1
+convergence {
+    continuity 1e-8
+    velocity 8e-4
+    momentum 1e-6
+    pressureCorrection 1e-6
+}
+
+linearSolver momentum {
+    method bicgstab
+    preconditioner gamg
+    absoluteTol 1e-10
+    relativeTol 1e-4
+    maxIterations 1000
+    amgMaxLevels 12
+    amgCoarseSize 48
+    amgSmoothingSteps 1
+}
+
+linearSolver pressureCorrection {
+    method bicgstab
+    preconditioner gamg
+    absoluteTol 1e-10
+    relativeTol 1e-4
+    maxIterations 1000
+    amgMaxLevels 12
+    amgCoarseSize 48
+    amgSmoothingSteps 1
+}

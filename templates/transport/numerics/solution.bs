@@ -1,0 +1,6 @@
+linearSolver transport {
+    method bicgstab
+    preconditioner jacobi
+    absoluteTol 1e-14
+    relativeTol 1e-10
+}

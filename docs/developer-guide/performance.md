@@ -8,7 +8,7 @@
 
 ```bash
 python3 docs/examples/create_case.py --template piso --output work/performanceCase
-mpirun -np 2 build/babelsim-solve -case work/performanceCase -time observation \
+mpirun -np 2 build/babelsim-solve -case work/performanceCase -run observation \
   -performance work/performanceCase/performance/observation
 ```
 
@@ -50,7 +50,9 @@ python3 tools/benchmark_backend.py \
 
 工具保留输入/程序信息与重复样本。小型教程仍仅用于检查流程；正式研究应统一增加所有版本和进程数的工作量，保证最快点也有足够的有效计算时长。不要只延长慢版本或删除较快的短样本。
 
-对不同二进制进行 A/B 比较使用 tools/benchmark_solver_optimization.py，详细参数可通过该 Python 工具的 --help 查询。每个 variant 使用独立工作目录，输入与停止条件保持一致，先做预热，再重复采样。采用持久证据目录并保存实际 owned 场，不能只留下时间 JSON。
+对不同二进制进行 A/B 比较使用 tools/benchmark_solver_optimization.py，详细参数可通过该 Python 工具的 --help 查询。每个 variant 使用独立工作目录，输入与停止条件保持一致，先做预热，再重复采样。先读取实际 owned 场完成全局编号与误差验证，再保存时间、误差、输入与程序哈希及复现脚本。需要控制磁盘使用时，统计完成后可以删除原始全场数据。
+
+与 OpenFOAM 做 1、2、4、8 核顺序比较可用 `tools/run_backend_comparison.py`，计时边界、最终结果和自动清理规则见[多核对照记录](backend-comparison.md)。
 
 ## 强扩展与设置比较
 
@@ -67,6 +69,8 @@ python3 tools/benchmark_backend.py \
 ## PETSc 生命周期的解释
 
 长期 Equation 使用长期 PETSc Mat/Vec/KSP/PC，分离模式、矩阵更新、RHS 更新和重复 solve。PC 可以复用旧矩阵版本，A 始终更新到当前装配；失败重建/重试仍检查当前 A 的真实残差。参数定义见[数值参考](../reference/numerical-controls.md)。
+
+分布式 CG 使用 PETSc 的 single-reduction 变体合并两个内积归约；串行保持普通 CG。热启动同时需要 `||b||` 与 `||b-A*x0||`，后端使用 split-phase norm 将两者放入一次归约。两种优化均位于通用线性系统层，不依赖方程名或物理模型；原始真实残差目标、最终残差检查及重启预算保持不变。归约次数减少不等于整步必然加速，应与装配、其他通信和 PC 成本一起实测。
 
 linearSolves 计逻辑 RHS；两个尝试的 Krylov 工作与真实残差检查均计入实际计数。已经满足真实残差的初值可以不进入 Krylov。不要用“少一次 solve 调用”直接推断完成了更少数学工作。
 

@@ -1,5 +1,5 @@
 #include "internal/field_access.h"
-#include "babelsim/parallel_writer.h"
+#include "io/parallel_writer.h"
 #include "babelsim/result_reader.h"
 
 #include "test_util.h"

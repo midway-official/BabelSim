@@ -28,6 +28,8 @@ sdk-example: $(LIB) $(HEADERS)
 	cp -R include $(EXAMPLE_DIR)/sdk-project/sdk/
 	cp $(LIB) $(EXAMPLE_DIR)/sdk-project/sdk/lib/
 	cp docs/examples/external_heat.cpp docs/examples/external_main.cpp $(EXAMPLE_DIR)/sdk-project/
+	cp tools/babelsim-env $(EXAMPLE_DIR)/sdk-project/babelsim-env
+	chmod 755 $(EXAMPLE_DIR)/sdk-project/babelsim-env
 	cp docs/examples/external_project.mk $(EXAMPLE_DIR)/sdk-project/Makefile
 	+$(MAKE) -C $(EXAMPLE_DIR)/sdk-project PETSC_DIR='$(abspath $(PETSC_DIR))' PARTITION_LIBS='$(PARTITION_LIBS)'
 

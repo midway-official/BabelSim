@@ -123,7 +123,7 @@ SolverResult runPiso(Case& problem) {
             potentialEquation.reset();
             equ::laplacian(potentialEquation, 1.0, -1, "diffusion");
             equ::source(potentialEquation, -initialImbalance);
-            potentialEquation.referenceIfUnanchored(0.0);
+            potentialEquation.anchorIfNeeded(0.0);
             const auto initialSolve = equ::solve(potentialEquation);
             if (!diagnostics::all(initialSolve.converged())) return SolverResult::numericalFailure();
         }
@@ -200,7 +200,7 @@ SolverResult runPiso(Case& problem) {
                     pressureEquation.reset();
                     equ::laplacian(pressureEquation, rAU, -1, "diffusion");
                     equ::source(pressureEquation, -imbalance);
-                    pressureEquation.referenceIfUnanchored(0.0);
+                    pressureEquation.anchorIfNeeded(0.0);
                     const auto pressureSolve = equ::solve(pressureEquation);
                     if (!diagnostics::all(pressureSolve.healthy())) return SolverResult::numericalFailure();
                     pressureConverged = pressureConverged && pressureSolve.converged();

@@ -17,6 +17,17 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def ensure_host_environment() -> None:
+    """Restart under BabelSim's host-tool environment when run directly."""
+    if os.environ.get("BABELSIM_ENV_ACTIVE") == "1":
+        return
+    wrapper = ROOT / "tools" / "babelsim-env"
+    if not wrapper.is_file():
+        return
+    command = [str(wrapper), sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+    os.execve(str(wrapper), command, os.environ.copy())
+
+
 def run(command: list[str], source: Path, env: dict[str, str], log: Path) -> None:
     print(f"PETSc: {command[0]} {command[1:]}\n  log: {log}", flush=True)
     with log.open("w") as stream:
@@ -28,6 +39,7 @@ def run(command: list[str], source: Path, env: dict[str, str], log: Path) -> Non
 
 
 def main() -> None:
+    ensure_host_environment()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--build", type=Path, required=True)

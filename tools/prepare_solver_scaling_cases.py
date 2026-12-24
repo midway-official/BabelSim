@@ -10,13 +10,40 @@ import sys
 import generate_mpi_scaling_case as heat
 
 
-def variant(base, target, old, new, extra=''):
+def set_block_value(text, block_name, key, value):
+    lines = text.splitlines()
+    header = f'{block_name} {{'
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == header)
+    except StopIteration as error:
+        raise ValueError(f'missing block {block_name}') from error
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == '}'), None)
+    if end is None:
+        raise ValueError(f'unclosed block {block_name}')
+    replacement = f'    {key} {value}'
+    found = next((i for i in range(start + 1, end)
+                  if lines[i].strip().split(maxsplit=1)[0] == key), None)
+    if found is None:
+        lines.insert(end, replacement)
+    else:
+        lines[found] = replacement
+    return '\n'.join(lines) + '\n'
+
+
+def variant(base, target, old, new, extra=None, block_name=None):
     shutil.copytree(base, target)
     solution = target / 'numerics/solution.bs'
     text = solution.read_text()
-    if text.count(old) != 1:
-        raise ValueError(f'expected exactly one configuration entry: {old}')
-    solution.write_text(text.replace(old, new) + extra)
+    if block_name is None:
+        if text.count(old) != 1:
+            raise ValueError(f'expected exactly one configuration entry: {old}')
+        text = text.replace(old, new)
+    else:
+        text = set_block_value(text, block_name, old, new)
+    if extra is not None:
+        block_name, key, value = extra
+        text = set_block_value(text, block_name, key, value)
+    solution.write_text(text)
 
 
 def main():
@@ -36,28 +63,26 @@ def main():
         heat.write_case(base, mesh)
         info.update(case=str(base), meshBytes=mesh.stat().st_size)
         (base / 'generation.json').write_text(json.dumps(info, indent=2) + '\n')
-        variant(base, root / f'heat{label}-bjacobi', 'pcType hypre', 'pcType bjacobi')
+        variant(base, root / f'heat{label}-bjacobi', 'preconditioner hypre', 'preconditioner blockJacobi')
         if label == '101':
-            variant(base, root / 'heat101-gamg1', 'pcType hypre', 'pcType gamg',
-                    'equation.temperature.amgSmoothingSteps 1\n')
+            variant(base, root / 'heat101-gamg1', 'preconditioner hypre', 'preconditioner gamg',
+                    ('linearSolver temperature', 'amgSmoothingSteps', 1))
     base = root / 'piso101-hypre'
     subprocess.run([sys.executable, str(Path(__file__).with_name('generate_mpi_flow_case.py')),
                     '--mesh-case', str(root / 'heat101-hypre'), '--output', str(base),
                     '--solver', 'piso'], check=True)
     (base / 'control.bs').write_text('startTime 0\nendTime 0.05\ndeltaT 0.01\n')
     solution = base / 'numerics/solution.bs'
-    solution.write_text(solution.read_text().replace('nCorrectors 2', 'nCorrectors 8')
-                        + 'couplingTolerance 1e-5\nmaxCorrectors 50\n')
+    text = set_block_value(solution.read_text(), 'coupling', 'nCorrectors', 8)
+    text = set_block_value(text, 'convergence', 'coupling', '1e-5')
+    text = set_block_value(text, 'coupling', 'maxCorrectors', 50)
+    solution.write_text(text)
     output = base / 'output.bs'
     output.write_text(output.read_text().replace('writeInterval 1', 'writeInterval 5'))
     variant(base, root / 'piso101-gamg1',
-            'equation.pressureCorrection.pcType hypre',
-            'equation.pressureCorrection.pcType gamg',
-            'equation.pressureCorrection.amgSmoothingSteps 1\n')
-    # Preserve the exact dictionary order of the measured exploratory case.
-    candidate = root / 'piso101-gamg1/numerics/solution.bs'
-    coupling = 'couplingTolerance 1e-5\nmaxCorrectors 50\n'
-    candidate.write_text(candidate.read_text().replace(coupling, '') + coupling)
+            'preconditioner', 'gamg',
+            ('linearSolver pressureCorrection', 'amgSmoothingSteps', 1),
+            'linearSolver pressureCorrection')
     if args.include_naca:
         source = Path(__file__).resolve().parents[1] / 'cases/naca0012'
         base = root / 'naca-hypre'
@@ -67,11 +92,11 @@ def main():
         for name in ('mesh', 'fields/initial', 'physics', 'numerics'):
             shutil.copytree(source / name, base / name)
         (base / 'control.bs').write_text('startTime 0\nendTime 0.05\ndeltaT 0.01\n')
-        (base / 'output.bs').write_text('directory results\ntimeName final\nwriteInterval 5\n')
+        (base / 'output.bs').write_text('directory results\nrun final\nwriteInterval 5\n')
         variant(base, root / 'naca-gamg1',
-                'equation.pressureCorrection.pcType hypre',
-                'equation.pressureCorrection.pcType gamg',
-                'equation.pressureCorrection.amgSmoothingSteps 1\n')
+                'preconditioner', 'gamg',
+                ('linearSolver pressureCorrection', 'amgSmoothingSteps', 1),
+                'linearSolver pressureCorrection')
     print(f'Created {9 if args.include_naca else 7} cases in {root}')
 
 

@@ -1,11 +1,11 @@
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "support/simple_reference.h"
-#include "babelsim/runtime.h"
-#include "babelsim/mesh_io.h"
-#include "babelsim/parallel.h"
-#include "babelsim/parallel_writer.h"
+#include "runtime/runtime.h"
+#include "io/distributed_mesh_reader.h"
+#include "parallel/parallel.h"
+#include "io/parallel_writer.h"
 
 #include "test_util.h"
 
@@ -75,7 +75,7 @@ int main(int argc, char* argv[]) {
             parallel.size == 1 || parallel.size == 2 || parallel.size == 4,
             "parallel_channel_test supports one, two, or four MPI ranks");
         // 验证原生网格的根 rank 读取与局部分发路径；测试进程不保留全局 Mesh。
-        const Mesh mesh = readDistributedMesh(argv[1], parallel);
+        const Mesh mesh = io::readDistributedMesh(argv[1], parallel);
         IncompressibleFields fields(mesh);
         configureChannelBoundaries(fields);
 
@@ -150,6 +150,6 @@ int main(int argc, char* argv[]) {
         const int abort_status = MPI_Abort(parallel.communicator, 1);
         if (abort_status != MPI_SUCCESS) return 1;
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     return MPI_Finalize() == MPI_SUCCESS ? 0 : 1;
 }

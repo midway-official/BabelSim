@@ -44,7 +44,7 @@ int main() {
     require(near(boundaryFaceValue(scalar, zmin), 2.0), "scalar symmetry failed");
 
     ScalarField correction(mesh, FieldLocation::Cell, "phiPrime");
-    const bool has_fixed_value = setHomogeneousCorrectionBoundaries(correction, scalar);
+    const bool has_fixed_value = setCorrectionBoundaries(correction, scalar);
     require(has_fixed_value, "fixed scalar boundary was not detected");
     require(
         correction.boundary(static_cast<Index>(0)).type == BoundaryType::FixedValue &&
@@ -73,6 +73,30 @@ int main() {
         face.size() == static_cast<std::size_t>(mesh.faceCount()) &&
         vertex.size() == static_cast<std::size_t>(mesh.vertexCount()),
         "face or vertex field size is incorrect");
+
+    // Interleaved interior and boundary face IDs cannot be used as dense
+    // trace offsets. Give each boundary an independent direction and value.
+    const Mesh mixed = makeHexBox({4, 3, 2}, {0, 0, 0}, {4, 3, 2});
+    ScalarField values(mixed, FieldLocation::Cell, "mixed", 2.0);
+    ScalarField directions(mixed, FieldLocation::Face, "directions");
+    for (Index patch = 0; patch < mixed.patchCount(); ++patch) {
+        values.setBoundary(patch, BoundaryCondition<double>::inletOutlet(7.0));
+        values.setBoundarySource(patch, [](Index f, double) { return 10.0 + f; });
+        for (Index f : mixed.patchFaces(patch))
+            detail::fieldData(directions)[f] = f % 2 ? 1.0 : -1.0;
+    }
+    values.setBoundaryFlux(directions);
+    directions.fill(0.0);
+    values.useCalculatedBoundary();
+    const auto snapshot = values.snapshot();
+    values *= 2.0;
+    for (Index patch = 0; patch < mixed.patchCount(); ++patch) {
+        for (Index f : mixed.patchFaces(patch)) {
+            const double expected = f % 2 ? 2.0 : 10.0 + f;
+            require(near(boundaryFaceValue(snapshot, f), expected), "boundary snapshot lost trace");
+            require(near(boundaryFaceValue(values, f), 2.0 * expected), "trace slot mismatch");
+        }
+    }
 
     std::vector<Vec3> skewed_points;
     for (Index k = 0; k <= 1; ++k) {

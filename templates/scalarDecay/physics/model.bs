@@ -1,0 +1,3 @@
+diffusivity 0.01
+decayRate 2
+source 0.1

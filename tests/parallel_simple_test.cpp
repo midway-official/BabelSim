@@ -1,10 +1,10 @@
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "support/simple_reference.h"
-#include "babelsim/runtime.h"
-#include "babelsim/parallel.h"
-#include "babelsim/parallel_writer.h"
+#include "runtime/runtime.h"
+#include "parallel/parallel.h"
+#include "io/parallel_writer.h"
 
 #include "test_util.h"
 
@@ -122,6 +122,6 @@ int main(int argc, char* argv[]) {
         const int abort_status = MPI_Abort(parallel.communicator, 1);
         if (abort_status != MPI_SUCCESS) return 1;
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     return MPI_Finalize() == MPI_SUCCESS ? 0 : 1;
 }

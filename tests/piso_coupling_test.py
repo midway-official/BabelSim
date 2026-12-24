@@ -22,6 +22,29 @@ def invoke(case, ranks):
     assert rows, result.stdout + result.stderr
     return result, rows[-1]
 
+
+def set_block_values(text, block_name, values):
+    """Replace or append simple values in one canonical DSL block."""
+    lines = text.splitlines()
+    header = f"{block_name} {{"
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == header)
+    except StopIteration as error:
+        raise ValueError(f"missing block {block_name}") from error
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == "}"), None)
+    if end is None:
+        raise ValueError(f"unclosed block {block_name}")
+    for key, value in values.items():
+        replacement = f"    {key} {value}"
+        found = next((i for i in range(start + 1, end)
+                      if lines[i].strip().split(maxsplit=1)[0] == key), None)
+        if found is None:
+            lines.insert(end, replacement)
+            end += 1
+        else:
+            lines[found] = replacement
+    return "\n".join(lines) + "\n"
+
 with tempfile.TemporaryDirectory(prefix='babelsim-piso-coupling-') as temporary:
     root = Path(temporary)
     baseline = root / 'baseline'
@@ -30,13 +53,22 @@ with tempfile.TemporaryDirectory(prefix='babelsim-piso-coupling-') as temporary:
     path = baseline/'case.bs'
     path.write_text(path.read_text().replace('solver simple', 'solver piso') + '\nghostLayers 3\n')
     (baseline/'control.bs').write_text('startTime 0\nendTime 0.01\ndeltaT 0.01\n')
-    (baseline/'output.bs').write_text('directory results\ntimeName final\nwriteInterval 1\n')
+    (baseline/'output.bs').write_text('directory results\nrun final\nwriteInterval 1\n')
     path = baseline/'numerics/methods.bs'
     path.write_text(path.read_text().replace('time steady', 'time bdf2'))
     path = baseline/'numerics/solution.bs'
-    settings = '\n'.join(line for line in path.read_text().splitlines()
-                         if not line.startswith(('maxIterations ', 'velocityRelaxation ', 'pressureRelaxation ')))
-    settings += '\nmaxIterations 1\nvelocityRelaxation 1\nnCorrectors 1\n'
+    settings = set_block_values(path.read_text(), 'coupling', {
+        'maxIterations': 1,
+        'velocityRelaxation': 1,
+        'nCorrectors': 1,
+        'initializePotentialFlow': 'false',
+        'consistentPressureCorrection': 'false',
+    })
+    removed = {'pressureRelaxation', 'velocity', 'momentum', 'pressureCorrection'}
+    settings = "\n".join(
+        line for line in settings.splitlines()
+        if not line.strip() or line.strip().split(maxsplit=1)[0] not in removed
+    ) + "\n"
     path.write_text(settings)
     process, row = invoke(baseline, 1)
     assert process.returncode == 0, process.stdout + process.stderr
@@ -47,8 +79,10 @@ with tempfile.TemporaryDirectory(prefix='babelsim-piso-coupling-') as temporary:
         for adaptive in (False, True):
             case = root/f'np{ranks}-adaptive{adaptive}'
             shutil.copytree(baseline, case, ignore=shutil.ignore_patterns('results'))
-            (case/'numerics/solution.bs').write_text(settings +
-                f'couplingTolerance {tolerance:.17g}\nmaxCorrectors {30 if adaptive else 1}\n')
+            variant = set_block_values(settings, 'convergence', {'coupling': f'{tolerance:.17g}'})
+            variant = set_block_values(variant, 'coupling',
+                                       {'maxCorrectors': 30 if adaptive else 1})
+            (case/'numerics/solution.bs').write_text(variant)
             process, row = invoke(case, ranks)
             if not adaptive:
                 assert process.returncode == 2, process.stdout + process.stderr
@@ -69,4 +103,22 @@ with tempfile.TemporaryDirectory(prefix='babelsim-piso-coupling-') as temporary:
                 else:
                     assert data.keys() == reference.keys()
                     assert max(abs(a-b) for i in data for a,b in zip(data[i], reference[i])) < 1e-7
-    print('piso_coupling_test: conservative-but-unsettled rejection, adaptive correction, 1/2/4 ranks passed')
+
+    for option, value in (('coupling.consistentPressureCorrection', 'true'),
+                          ('coupling.intermediatePressureRelativeTolerance', '1e-5')):
+        case = root / option
+        shutil.copytree(baseline, case, ignore=shutil.ignore_patterns('results'))
+        option_name = option.split('.', 1)[1]
+        variant = set_block_values(settings, 'coupling', {
+            'nCorrectors': 2,
+            option_name: value,
+        })
+        (case/'numerics/solution.bs').write_text(variant)
+        process, row = invoke(case, 2)
+        assert process.returncode == 0, process.stdout + process.stderr
+        assert row['converged'] == 'true' and row['linear'] == 'ok', row
+        assert int(row['correctors']) == 2 and float(row['mass']) <= 1e-8, row
+        assert float(row['linP']) <= 1e-8, row
+
+    print('piso_coupling_test: conservative-but-unsettled rejection, adaptive correction, '
+          'consistent and staged options, 1/2/4 ranks passed')

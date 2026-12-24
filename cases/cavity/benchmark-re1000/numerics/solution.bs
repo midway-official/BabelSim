@@ -1,23 +1,34 @@
-maxIterations 10000
-velocityRelaxation 0.3
-pressureRelaxation 0.25
-continuityTolerance 1e-8
-velocityTolerance 1e-6
-# momentum
-equation.momentum.kspType bcgs
-equation.momentum.pcType gamg
-equation.momentum.absoluteTolerance 1e-12
-equation.momentum.relativeTolerance 1e-7
-equation.momentum.maxIterations 1000
-equation.momentum.amgMaxLevels 12
-equation.momentum.amgCoarseSize 48
-equation.momentum.amgSmoothingSteps 2
-# pressureCorrection
-equation.pressureCorrection.kspType bcgs
-equation.pressureCorrection.pcType gamg
-equation.pressureCorrection.absoluteTolerance 1e-12
-equation.pressureCorrection.relativeTolerance 1e-7
-equation.pressureCorrection.maxIterations 1000
-equation.pressureCorrection.amgMaxLevels 12
-equation.pressureCorrection.amgCoarseSize 48
-equation.pressureCorrection.amgSmoothingSteps 2
+coupling {
+    maxIterations 10000
+    velocityRelaxation 0.3
+    pressureRelaxation 0.25
+}
+
+convergence {
+    continuity 1e-8
+    velocity 1e-6
+    momentum 1e-6
+    pressureCorrection 1e-6
+}
+
+linearSolver momentum {
+    method bicgstab
+    preconditioner gamg
+    absoluteTol 1e-12
+    relativeTol 1e-7
+    maxIterations 1000
+    amgMaxLevels 12
+    amgCoarseSize 48
+    amgSmoothingSteps 2
+}
+
+linearSolver pressureCorrection {
+    method bicgstab
+    preconditioner gamg
+    absoluteTol 1e-12
+    relativeTol 1e-7
+    maxIterations 1000
+    amgMaxLevels 12
+    amgCoarseSize 48
+    amgSmoothingSteps 2
+}

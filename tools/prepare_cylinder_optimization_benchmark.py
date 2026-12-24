@@ -42,7 +42,7 @@ def main():
     (args.output / "control.bs").write_text(
         f"startTime {start:.17g}\nendTime {start + dt * args.steps:.17g}\ndeltaT {dt:.17g}\n")
     (args.output / "output.bs").write_text(
-        "directory results\ntimeName benchmark\n"
+        "directory results\nrun benchmark\n"
         f"writeInterval {args.steps}\nwriteFields U p k omega mut\n")
     if args.turbulence_correctors is not None:
         if args.turbulence_correctors < 1:

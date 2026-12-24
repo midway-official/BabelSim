@@ -1,11 +1,12 @@
 time bdf2
 
-equation.momentum.interpolation linear
-equation.momentum.gradient leastSquares
-equation.momentum.convection linearUpwind
-equation.momentum.diffusion orthogonal
+equation momentum {
+    gradient leastSquares
+    convection linearUpwind
+    diffusion orthogonal
+}
 
-equation.pressureCorrection.interpolation linear
-equation.pressureCorrection.gradient leastSquares
-equation.pressureCorrection.convection upwind
-equation.pressureCorrection.diffusion orthogonal
+equation pressureCorrection {
+    gradient leastSquares
+    diffusion orthogonal
+}

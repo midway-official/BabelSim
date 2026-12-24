@@ -1,8 +1,8 @@
-#include "internal/compute_backend.h"
+#include "support/recording_backend.h"
 
 #include "babelsim/equ.h"
-#include "babelsim/parallel.h"
-#include "babelsim/runtime.h"
+#include "parallel/parallel.h"
+#include "runtime/runtime.h"
 
 #include "test_util.h"
 
@@ -11,73 +11,6 @@
 #include <memory>
 
 using namespace babelsim;
-
-namespace {
-
-class RecordingBackend final : public detail::ComputeBackend {
-public:
-    void synchronize(ScalarField&) override { ++synchronizations; }
-    void synchronize(VectorField&) override { ++synchronizations; }
-    void synchronize(TensorField&) override { ++synchronizations; }
-
-    void sum(const double* local, double* global, int count) const override {
-        std::copy_n(local, count, global);
-    }
-
-    void maximum(const double* local, double* global, int count) const override {
-        std::copy_n(local, count, global);
-    }
-
-    bool all(bool local_condition) const override { return local_condition; }
-
-    SolveResult solve(
-        const ScalarDiscreteEquation& equation, ScalarField&)
-    {
-        equation.validateStorage();
-        ++scalar_solves;
-        return {SolveStatus::Converged, 0, 0.0, 0.0, 0.0};
-    }
-
-    std::array<SolveResult, 3> solve(
-        const VectorDiscreteEquation& equation, VectorField&)
-    {
-        equation.validateStorage();
-        ++vector_solves;
-        const SolveResult result{SolveStatus::Converged, 0, 0.0, 0.0, 0.0};
-        return {result, result, result};
-    }
-
-    SolveResult solve(const ScalarDiscreteEquation& equation, ScalarField& field,
-                      const LinearSolverConfig& config) override {
-        selected = config; ++configured_solves; return solve(equation, field);
-    }
-    std::array<SolveResult,3> solve(const VectorDiscreteEquation& equation, VectorField& field,
-                                  const LinearSolverConfig& config) override {
-        selected = config; ++configured_solves; return solve(equation, field);
-    }
-    LinearSolverConfig selected;
-    int configured_solves = 0;
-    int scalar_solves = 0;
-    int vector_solves = 0;
-    int synchronizations = 0;
-};
-
-RecordingBackend* recording = nullptr;
-
-}  // 匿名命名空间
-
-// 计算后端只有一个替换点：实现 makeComputeBackend() 即可整体换掉默认的 PETSc
-// 装配与求解实现。本测试安装记录型后端，验证 equ:: 与 math:: 只通过 ComputeBackend
-// 契约访问后端，而不依赖任何具体矩阵或通信实现。
-namespace babelsim::detail {
-std::unique_ptr<ComputeBackend> makeComputeBackend(
-    const Mesh&, ParallelContext)
-{
-    auto backend = std::make_unique<RecordingBackend>();
-    recording = backend.get();
-    return backend;
-}
-}  // babelsim::detail 命名空间
 
 int main() {
     const Mesh mesh = makeHexBox({2, 1, 1}, {0, 0, 0}, {2, 1, 1});

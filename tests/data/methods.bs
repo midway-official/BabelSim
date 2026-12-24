@@ -1,9 +1,15 @@
 time euler
-equation.temperature.interpolation corrected
-equation.temperature.gradient leastSquares
-equation.temperature.convection linearUpwind
-equation.temperature.diffusion limitedCorrected
-equation.concentration.interpolation linear
-equation.concentration.gradient greenGauss
-equation.concentration.convection upwind
-equation.concentration.diffusion orthogonal
+
+equation temperature {
+    interpolation corrected
+    gradient leastSquares
+    convection linearUpwind
+    diffusion limitedCorrected
+}
+
+equation concentration {
+    interpolation linear
+    gradient greenGauss
+    convection upwind
+    diffusion orthogonal
+}

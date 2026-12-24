@@ -1,11 +1,11 @@
-#include "babelsim/runtime.h"
-#include "babelsim/mpi_support.h"
-#include "babelsim/parallel.h"
-#include "babelsim/operators.h"
+#include "runtime/runtime.h"
+#include "parallel/mpi_support.h"
+#include "parallel/parallel.h"
+#include "discretization/operators.h"
 #include "internal/field_access.h"
 #include "internal/fvm_execution.h"
 #include "internal/mesh_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "test_util.h"
 
 #include <iostream>
@@ -238,7 +238,7 @@ int main(int argc, char* argv[]) {
         std::cerr << error.what() << '\n';
         detail::checkMpi(MPI_Abort(MPI_COMM_WORLD, 1), "MPI_Abort");
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     int finalized = 0;
     detail::checkMpi(MPI_Finalized(&finalized), "MPI_Finalized");
     if (!finalized) detail::checkMpi(MPI_Finalize(), "MPI_Finalize");

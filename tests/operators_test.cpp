@@ -1,6 +1,6 @@
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
-#include "babelsim/operators.h"
+#include "discretization/operators.h"
 
 #include "test_util.h"
 
@@ -400,6 +400,16 @@ int main() {
             near(detail::fieldData(reconstructed_vector)[face], linearVectorValue(detail::meshData(skewed).face_centres[f]), 1e-10),
             "skew-corrected vector reconstruction is not affine exact");
     }
+
+    ScalarDiscreteEquation malformed(mesh);
+    malformed.source.clear();
+    bool rejected = false;
+    try {
+        addTimeDerivative(malformed, linear, 0.25);
+    } catch (const std::logic_error&) {
+        rejected = true;
+    }
+    require(rejected, "time assembly accepted malformed equation storage");
 
     ScalarDiscreteEquation time_equation(mesh);
     addTimeDerivative(

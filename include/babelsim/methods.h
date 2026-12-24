@@ -35,9 +35,17 @@ enum class TimeMethod {
     BDF2,
 };
 
-// Per-call spatial choices. A numerical operation must receive a complete
-// equation/operation profile; there is no global or field-level fallback.
-// Coefficient reconstruction is independent from reconstruction of the unknown.
+inline const char* timeMethodName(TimeMethod method) {
+    switch (method) {
+    case TimeMethod::Steady: return "steady";
+    case TimeMethod::Euler: return "euler";
+    case TimeMethod::BDF2: return "bdf2";
+    }
+    throw std::invalid_argument("invalid time method");
+}
+
+// Unset options inherit from the next less specific scope. Only resolve
+// defaults at the base of a profile, never when constructing an overlay.
 struct OperatorOptions {
     std::optional<InterpolationMethod> interpolation;
     std::optional<GradientMethod> gradient;
@@ -48,8 +56,18 @@ struct OperatorOptions {
 
     void requireComplete(const std::string& context) const {
         if (!interpolation || !gradient || !convection || !diffusion)
-            throw std::invalid_argument("incomplete spatial configuration for " + context);
+            throw std::invalid_argument("incomplete numerical options for " + context);
     }
+    static OperatorOptions defaults() {
+        return {InterpolationMethod::Linear, GradientMethod::GreenGauss,
+                ConvectionMethod::Upwind, DiffusionMethod::Orthogonal, {}, {}};
+    }
+    OperatorOptions resolved() const {
+        auto result = defaults();
+        result.overlay(*this);
+        return result;
+    }
+
 
     // Options for an explicitly evaluated diffusion coefficient interpolation.
     OperatorOptions coefficientOptions() const {
@@ -71,32 +89,28 @@ struct OperatorOptions {
 
 struct Methods {
     TimeMethod time = TimeMethod::Steady;
+    bool strict = false;
 
     struct NamedOptions {
         OperatorOptions options;
         std::string source;
         mutable bool used = false;
+        std::map<std::string, std::size_t> lines;
     };
-    // Keys are equation.<name>[.term.<name>] or operation.<name>.
     std::map<std::string, NamedOptions> named;
 
-    OperatorOptions equationOptions(const std::string& name) const {
-        const auto key = "equation." + name;
+    OperatorOptions profile(const std::string& key) const {
         const auto found = named.find(key);
         if (found == named.end())
             throw std::invalid_argument("missing numerical configuration " + key);
         found->second.used = true;
-        found->second.options.requireComplete(key);
-        return found->second.options;
+        return found->second.options.resolved();
+    }
+    OperatorOptions equationOptions(const std::string& name) const {
+        return profile("equation." + name);
     }
     OperatorOptions operationOptions(const std::string& name) const {
-        const auto key = "operation." + name;
-        const auto found = named.find(key);
-        if (found == named.end())
-            throw std::invalid_argument("missing numerical configuration " + key);
-        found->second.used = true;
-        found->second.options.requireComplete(key);
-        return found->second.options;
+        return profile("operation." + name);
     }
     OperatorOptions equationTermOptions(const std::string& equation, const std::string& term) const {
         const auto key = "equation." + equation + ".term." + term;

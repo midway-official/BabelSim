@@ -1,7 +1,7 @@
 #include "internal/mesh_access.h"
 #include "internal/field_access.h"
 #include "babelsim/equ.h"
-#include "babelsim/runtime.h"
+#include "runtime/runtime.h"
 #include "test_util.h"
 
 #include <iostream>

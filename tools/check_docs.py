@@ -76,7 +76,10 @@ def main() -> int:
     docs = documents(args.delivery_only)
     for path in docs:
         relative = path.relative_to(ROOT).as_posix()
-        is_historical = relative.startswith(("archive/docs/history/reports/", "archive/docs/history/plans/"))
+        # Everything under archive/docs is frozen material.  Its links may
+        # point to the source tree of the archived revision and must not block
+        # the current product documentation check.
+        is_historical = relative.startswith("archive/docs/")
         content = path.read_text()
         # Code fences contain examples, not rendered Markdown links.
         rendered = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1\s*$", "", content)
@@ -104,7 +107,7 @@ def main() -> int:
             for target in set(re.findall(r"\bmake\s+(?:-[^\s`]+\s+)*((?:test|validate)(?:-[a-z0-9]+)*)\b", content)):
                 if target not in targets:
                     errors.append(dict(file=relative, target=target, problem="missing Make target"))
-        if is_historical and "历史开发记录" not in content:
+        if relative.startswith("archive/docs/history/") and "历史开发记录" not in content:
             errors.append(dict(file=relative, problem="missing historical notice"))
     # Every delivery manual must be discoverable from the product docs entrance.
     entrance = ROOT / "docs/README.md"

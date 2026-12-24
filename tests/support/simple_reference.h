@@ -61,16 +61,16 @@ struct SimpleControl {
 
 inline SimpleControl readSimpleControl(const Parameters& settings) {
     SimpleControl result;
-    result.max_iterations = settings.integer("maxIterations", result.max_iterations);
+    result.max_iterations = settings.integer("coupling.maxIterations", result.max_iterations);
     result.non_orthogonal_corrections = settings.integer(
-        "nonOrthogonalCorrections", result.non_orthogonal_corrections);
-    result.velocity_relaxation = settings.number("velocityRelaxation", result.velocity_relaxation);
-    result.pressure_relaxation = settings.number("pressureRelaxation", result.pressure_relaxation);
-    result.continuity_tolerance = settings.number("continuityTolerance", result.continuity_tolerance);
-    result.velocity_tolerance = settings.number("velocityTolerance", result.velocity_tolerance);
-    result.momentum_tolerance = settings.number("momentumTolerance", result.momentum_tolerance);
+        "coupling.nonOrthogonalCorrections", result.non_orthogonal_corrections);
+    result.velocity_relaxation = settings.number("coupling.velocityRelaxation", result.velocity_relaxation);
+    result.pressure_relaxation = settings.number("coupling.pressureRelaxation", result.pressure_relaxation);
+    result.continuity_tolerance = settings.number("convergence.continuity", result.continuity_tolerance);
+    result.velocity_tolerance = settings.number("convergence.velocity", result.velocity_tolerance);
+    result.momentum_tolerance = settings.number("convergence.momentum", result.momentum_tolerance);
     result.pressure_correction_tolerance = settings.number(
-        "pressureCorrectionTolerance", result.pressure_correction_tolerance);
+        "convergence.pressureCorrection", result.pressure_correction_tolerance);
     result.validate();
     return result;
 }
@@ -204,7 +204,7 @@ SimpleIterationResult solveIncompressible(
     VectorField rAUgradPf(mesh,FieldLocation::Face,"rAUGradPFace");
     ScalarField rAUf(mesh,FieldLocation::Face,"rAUFace");
     const auto V = geometry::cellVolumes(mesh);
-    const bool fixedPressure=setHomogeneousCorrectionBoundaries(pPrime,p);
+    const bool fixedPressure=setCorrectionBoundaries(pPrime,p);
     auto momentumControl = control.momentum_equation;
     auto pressureControl = control.pressure_equation;
     momentumControl.name = "momentum";

@@ -1,11 +1,11 @@
 #include "babelsim/equ.h"
 #include "babelsim/geometry.h"
-#include "babelsim/runtime.h"
+#include "runtime/runtime.h"
 #include "babelsim/solver.h"
-#include "babelsim/parallel.h"
-#include "babelsim/mpi_support.h"
+#include "parallel/parallel.h"
+#include "parallel/mpi_support.h"
 #include "internal/field_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "test_util.h"
 #include <iostream>
 
@@ -76,6 +76,53 @@ void frozenDiffusion(const Mesh& mesh) {
     }
 }
 
+// Pressure solves reuse one LHS. Compare the cached face correction with a
+// freshly assembled matrix on a skew mesh, for both supplied and local gradients.
+void repeatedDiffusion(const Mesh& mesh) {
+    for (auto method : {DiffusionMethod::Orthogonal, DiffusionMethod::Corrected,
+                        DiffusionMethod::LimitedCorrected}) {
+        auto control = testEquationControl("repeatedPressure");
+        control.spatial.diffusion = method;
+        control.linear.relative_tolerance = 1e-12;
+        ScalarField p(mesh, FieldLocation::Cell, "p");
+        p.boundary("minus_x") = fixedValue(0.25);
+        p.boundary("plus_x") = fixedGradient(-0.125);
+        p.evaluate([](Vec3 x) { return std::sin(1.7*x.x + x.y); });
+        ScalarField gamma(mesh, FieldLocation::Face, "mobility");
+        gamma.evaluate([](Vec3 x) { return 1.0 + 0.1*x.y; });
+        ScalarField forcing(mesh, FieldLocation::Cell, "forcing");
+        equ::ScalarDiffusion repeated(p, control);
+        repeated.assemble(gamma);
+        for (int pass = 0; pass < 3; ++pass) {
+            if (pass == 2) {
+                // Reassembly replaces both the fixed source and the frozen flux.
+                p.boundary("minus_x") = fixedValue(0.75);
+                gamma.fill(0.5);
+                repeated.assemble(gamma);
+                bool rejected = false;
+                try {
+                    (void)repeated.faceFlux();
+                } catch (const std::logic_error&) {
+                    rejected = true;
+                }
+                require(rejected, "reassembly left a stale pressure flux");
+            }
+            forcing.fill(pass ? -0.1 : 0.2);
+            const auto gradient = math::grad(p, control.spatial);
+            auto fresh = equ::createEquation(p, control);
+            equ::laplacian(fresh, gamma, -1.0);
+            equ::source(fresh, forcing);
+            require(repeated.solve(forcing, control.linear, pass ? nullptr : &gradient).converged(),
+                    "skew pressure correction did not converge");
+            require(diagnostics::relativeResidual(fresh, p) < 1e-9,
+                    "reused diffusion source differs from fresh assembly");
+            const auto expected = equ::faceFlux(fresh, p);
+            require(math::normL2(repeated.faceFlux() - expected) < 1e-10,
+                    "cached non-orthogonal correction changed the recovered flux");
+        }
+    }
+}
+
 void courantContract(const Mesh& mesh) {
     const auto control = testEquationControl("courant");
     VectorField velocity(mesh, FieldLocation::Cell, "uniformU", Vec3{2, 0, 0});
@@ -126,12 +173,13 @@ int main(int argc, char** argv) {
         auto runtime = RunTime::forMesh(mesh);
         fluxContext(mesh);
         frozenDiffusion(mesh);
+        repeatedDiffusion(mesh);
         courantContract(mesh);
         nonlinearPressureFlux(mesh);
         if (primaryProcess()) std::cout << "physics_contract_test: inflow, frozen diffusion flux, Courant and nonlinear pressure flux passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n'; MPI_Abort(MPI_COMM_WORLD, 1);
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     MPI_Finalize();
 }

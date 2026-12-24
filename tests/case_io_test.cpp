@@ -19,7 +19,7 @@ int main() {
     const Parameters solution(cavity.solution_file);
     require(near(physics.number("density"), 1.0), "cavity density is incorrect");
     require(near(physics.number("dynamicViscosity"), 0.01), "cavity viscosity is incorrect");
-    require(solution.integer("maxIterations", 0) == 5000, "cavity iteration limit is incorrect");
+    require(solution.integer("coupling.maxIterations", 0) == 5000, "cavity iteration limit is incorrect");
 
     const Mesh mesh = readMeshFile(cavity.mesh_file);
     ScalarField pressure(mesh, FieldLocation::Cell, "p");
@@ -72,7 +72,7 @@ int main() {
         "babelsim_parameter_api_test.bs";
     {
         std::ofstream file(parameter_path);
-        file << "name kOmega\nactive yes\niterations 12\nstrength 2.5\n";
+        file << "name kOmega\nactive true\niterations 12\nstrength 2.5\n";
     }
     const Parameters typed(parameter_path);
     const auto initial_state = typed.inspect("name");
@@ -98,7 +98,7 @@ int main() {
         "babelsim_output_selection_test.bs";
     {
         std::ofstream file(output_path);
-        file << "directory results\ntimeName final\nwriteInterval 4\n"
+        file << "directory results\nrun final\nwriteInterval 4\n"
              << "writeFields T p\nexcludeFields p\n";
     }
     CaseDefinition output_definition = cavity;
@@ -117,15 +117,17 @@ int main() {
                           std::filesystem::copy_options::recursive);
     {
         std::ofstream file(override_case / "numerics/solution.bs");
-        file << "equation.temperature.kspType cg\n"
-             << "equation.temperature.pcType icc\n"
-             << "equation.temperature.absoluteTolerance 1e-13\n"
-             << "equation.temperature.relativeTolerance 2e-9\n"
-             << "equation.temperature.maxIterations 321\n";
+        file << "linearSolver temperature {\n"
+             << "    method cg\n"
+             << "    preconditioner icc\n"
+             << "    absoluteTol 1e-13\n"
+             << "    relativeTol 2e-9\n"
+             << "    maxIterations 321\n"
+             << "}\n";
     }
     {
         Case custom(override_case);
-        const auto& temperature = custom.scalarField("T");
+        const auto& temperature = custom.load.scalarField("T");
         const auto selected = readEquationControl(custom, "temperature", temperature);
         require(selected.linear.solver == LinearSolverType::ConjugateGradient &&
                 selected.linear.preconditioner == PreconditionerType::IncompleteCholesky &&
@@ -142,19 +144,20 @@ int main() {
                           std::filesystem::copy_options::recursive);
     {
         std::ofstream file(output_case / "output.bs");
-        file << "directory results\ntimeName final\nwriteInterval 1\n"
+        file << "directory results\nrun final\nwriteInterval 1\n"
              << "writeFields T derived\n";
     }
     {
         Case custom(output_case);
-        custom.physics().positive("density");
-        custom.physics().positive("heatCapacity");
-        custom.physics().nonnegative("conductivity");
-        custom.physics().number("source");
-        readEquationControl(custom, "temperature", custom.scalarField("T"));
-        custom.createScalarField("derived", 2.0);
-        custom.write();
-        const auto result_directory = output_case / "results/0/rank-0000";
+        custom.read.physics().positive("density");
+        custom.read.physics().positive("heatCapacity");
+        custom.read.physics().nonnegative("conductivity");
+        custom.read.physics().number("source");
+        readEquationControl(custom, "temperature", custom.load.scalarField("T"));
+        custom.create.scalarField("derived", 2.0);
+        custom.finalizeInitialization();
+        custom.output.writeNow();
+        const auto result_directory = output_case / "results/final/0/rank-0000";
         require(std::filesystem::exists(result_directory / "T.csv") &&
                 std::filesystem::exists(result_directory / "derived.csv") &&
                 !std::filesystem::exists(result_directory / "U.csv"),
@@ -173,5 +176,5 @@ int main() {
     catch (const std::exception&) { rejected_old_methods = true; }
     require(rejected_old_methods, "legacy global methods syntax was accepted");
     std::filesystem::remove(old_methods);
-    std::cout << "case_io_test: SIMPLE, heat-compatible and transport dictionaries passed\n";
+    std::cout << "case_io_test: case dictionaries and explicit block settings passed\n";
 }

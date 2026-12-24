@@ -19,7 +19,15 @@ myCase/
   logs/                       使用者保存的启动与诊断日志
 ```
 
-软件按 `case.bs` 中的路径读取输入，子目录名称可以更改。`fields` 条目必须直接指向存放 `<场名>.field` 的目录；不能写 `fields fields` 后期待软件自动追加 `initial`。所有相对路径均以算例根目录为基准，只有 `internal file` 的相对路径以对应 `.field` 文件所在目录为基准。
+采用标准目录时，`case.bs` 只需写 `solver heat`。框架自动读取上图中的约定路径，初始场位于 `fields/initial/`。如果算例目录中有多个候选网格或物性字典，自动发现会报歧义，此时用显式路径覆盖默认值：
+
+```text
+solver heat
+mesh mesh/copper.mesh
+physics physics/copper.bs
+```
+
+显式路径始终优先。所有相对路径均以算例根目录为基准，只有 `internal file` 的相对路径以对应 `.field` 文件所在目录为基准。
 
 ## 修改文件的顺序
 
@@ -28,8 +36,8 @@ myCase/
 | 求解器、网格或输入文件位置 | `case.bs` |
 | 密度、导热率、黏度、模型及源项 | `physics` 指向的字典 |
 | 初始值、入口值、壁面与出口条件 | `fields` 指向的场文件 |
-| 时间离散、插值、梯度、对流、扩散 | `methods` 指向的字典 |
-| 外层耦合、松弛、线性容差与预条件器 | `solution` 指向的字典 |
+| 时间离散、插值、梯度、对流、扩散 | `numerics/methods.bs` |
+| 外层耦合、收敛条件、线性算法与预条件器 | `numerics/solution.bs` |
 | 起始时间、结束时间、时间步 | `control` 指向的字典 |
 | 保存目录、运行名称、场列表与间隔 | `output` 指向的字典 |
 
@@ -37,7 +45,7 @@ myCase/
 
 ## 文本格式
 
-普通字典每行一个键及其值，以空白分隔，`#` 开始注释。键和值大小写敏感，重复键、未知键、缺少必需项和错误数值会报错。不要添加 JSON 的引号、逗号或其他软件字典的分号。
+字典每行一个设置，以空白分隔，`#` 开始注释。花括号只用于组织嵌套设置，解析后形成带点号的完整键。键和值大小写敏感，重复键、未知键、缺少必需项和错误数值会报错。不要添加 JSON 引号、逗号或其他软件字典的分号。
 
 ```text
 # 时间设置
@@ -55,8 +63,8 @@ deltaT 0.01
 同一输入可以用不同运行名比较 MPI：
 
 ```bash
-build/babelsim-solve -case myCase -time np1
-mpirun -np 4 build/babelsim-solve -case myCase -time np4
+build/babelsim-solve -case myCase -run np1
+mpirun -np 4 build/babelsim-solve -case myCase -run np4
 ```
 
 同名运行写入同一结果位置，不能作为历史版本留存机制。修改时间范围或写出间隔后重用旧结果目录，还可能保留先前的时刻文件；正式比较使用新运行名和完整输入快照。

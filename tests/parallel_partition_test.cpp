@@ -1,7 +1,8 @@
-#include "babelsim/parallel.h"
+#include "parallel/parallel.h"
+#include "io/distributed_mesh_reader.h"
 #include "babelsim/mesh_io.h"
 #include "internal/mesh_access.h"
-#include "internal/petsc_session.h"
+#include "internal/backend_session.h"
 #include "test_util.h"
 #include <mpi.h>
 #include <iostream>
@@ -13,7 +14,7 @@ using namespace babelsim;
 namespace {
 void verifyDistributedRead(const ParallelContext& parallel) {
     const auto global = readMeshFile("tests/data/babelsim_channel.mesh");
-    const auto local = readDistributedMesh(parallel.rank == 0
+    const auto local = io::readDistributedMesh(parallel.rank == 0
         ? "tests/data/babelsim_channel.mesh" : "/not-a-worker-mesh-file", parallel);
     require(parallel.sum(detail::ownedCellCount(local)) == global.cellCount(),
             "distributed read lost owned cells");
@@ -43,7 +44,7 @@ void verifyDistributedRead(const ParallelContext& parallel) {
                 "distributed read lost the authoritative halo mapping");
 
     bool caught = false;
-    try { const auto missing = readDistributedMesh("/not-a-root-mesh-file", parallel); (void)missing; }
+    try { const auto missing = io::readDistributedMesh("/not-a-root-mesh-file", parallel); (void)missing; }
     catch (const std::runtime_error&) { caught = true; }
     require(parallel.sum(caught ? 1 : 0) == parallel.size,
             "distributed read did not report a root failure to every rank");
@@ -71,7 +72,7 @@ void verifyDistributedRead(const ParallelContext& parallel) {
         out << "patches\n1\npatch\nboundary\ngeneric\nend\n";
         require(out.good(), "cannot write distributed polygon fixture");
     }
-    const auto polygons = readDistributedMesh(path, parallel);
+    const auto polygons = io::readDistributedMesh(path, parallel);
     require(parallel.sum(detail::ownedCellCount(polygons)) == 9, "disconnected partition lost cells");
     for (Index cell = 0; cell < polygons.cellCount(); ++cell) {
         const Index id = detail::globalCellId(polygons, cell);
@@ -148,7 +149,7 @@ int main(int argc, char** argv) {
         MPI_Abort(parallel.communicator, 1);
         return 1;
     }
-    detail::finalizePetscSession();
+    detail::finalizeBackendSession();
     MPI_Finalize();
     return 0;
 }

@@ -18,8 +18,8 @@ p.add_argument('--dt',type=float,default=0.01)
 p.add_argument('--solver',type=Path,default=REPO/'build/babelsim-solve')
 p.add_argument('--runs-directory',type=Path,default=ROOT/'results')
 p.add_argument('--performance',action='store_true',help='write per-rank PETSc timing JSON')
-p.add_argument('--pressure-ksp',choices=('cg','bcgs','gmres','fgmres'),help='override pressure-correction KSP in this isolated run')
-p.add_argument('--pressure-pc',choices=('bjacobi','hypre','gamg'),help='override pressure-correction PC in this isolated run')
+p.add_argument('--pressure-ksp',choices=('cg','bicgstab','gmres','fgmres'),help='override pressure-correction KSP in this isolated run')
+p.add_argument('--pressure-pc',choices=('blockJacobi','hypre','gamg'),help='override pressure-correction PC in this isolated run')
 a=p.parse_args()
 if a.steps<1 or a.ranks<1: p.error('steps and ranks must be positive')
 if a.dt<0.005: p.error('deltaT must be >= 0.005 (user-required lower bound)')
@@ -33,15 +33,15 @@ for name in ('fields','numerics','physics'): shutil.copytree(ROOT/name,run/name)
 if a.pressure_ksp or a.pressure_pc:
     solution=run/'numerics/solution.bs'
     text=solution.read_text()
-    for key,value in (('kspType',a.pressure_ksp),('pcType',a.pressure_pc)):
+    for key,value in (('method',a.pressure_ksp),('preconditioner',a.pressure_pc)):
         if value is None: continue
         text,count=re.subn(
-            rf'^(equation\.pressureCorrection\.{key}\s+).+$',
+            rf'^(linearSolver pressureCorrection \{{\n(?:[ \t]+[^\n]*\n)*?[ \t]+{key}\s+).+$',
             rf'\g<1>{value}',text,flags=re.M)
         if count != 1: p.error(f'expected one pressureCorrection.{key} setting, found {count}')
     solution.write_text(text)
 (run/'control.bs').write_text(f'startTime 0\nendTime {a.steps*a.dt:.12g}\ndeltaT {a.dt:.12g}\n')
-(run/'output.bs').write_text('directory results\ntimeName final\nwriteInterval 1\n')
+(run/'output.bs').write_text('directory results\nrun final\nwriteInterval 1\n')
 cmd=['mpirun','-np',str(a.ranks),str(a.solver.resolve()),'-case',str(run)]
 if a.performance: cmd.extend(['-performance',str(run/'performance')])
 env=os.environ.copy(); env['OMP_NUM_THREADS']='1'

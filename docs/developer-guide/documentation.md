@@ -18,7 +18,7 @@
 
 ## 本次重写范围
 
-本次手册按 2026-10-10 的当前源码接口核对。旧平铺文档内容已按下表重新组织并扩写，旧路径已删除；维护阅读链接同步迁移，冻结实验源码副本保持原样。docs 根目录只保留 README 与四个正式目录，不放兼容空壳、研究日志或历史计划。
+本次手册按 2026-12-22 的当前源码接口核对。旧平铺文档内容已按下表重新组织并扩写，旧路径已删除；维护阅读链接同步迁移，冻结实验源码副本保持原样。docs 根目录只保留 README 与四个正式目录，不放兼容空壳、研究日志或历史计划。
 
 | 原文档 | 当前位置 |
 | --- | --- |
@@ -36,10 +36,10 @@
 
 | 契约 | 主要源码 |
 | --- | --- |
-| 程序参数、注册、状态 | [application.cpp](../../src/runtime/application.cpp)、[postprocess.cpp](../../src/io/postprocess.cpp) |
-| case/control/output 与生命周期 | [case_reader.cpp](../../src/io/case_reader.cpp)、[case.cpp](../../src/io/case.cpp)、[runtime.cpp](../../src/runtime/runtime.cpp) |
-| 数值配置 | [numerics_reader.cpp](../../src/io/numerics_reader.cpp)、[methods.h](../../include/babelsim/methods.h)、[solver_control.cpp](../../src/backend/solver_control.cpp) |
-| 网格/场/结果 | [mesh_reader.cpp](../../src/io/mesh_reader.cpp)、[field_reader.cpp](../../src/io/field_reader.cpp)、[parallel_writer.cpp](../../src/parallel/parallel_writer.cpp)、[result_reader.cpp](../../src/io/result_reader.cpp) |
+| 程序参数、注册、状态 | [solver_arguments.cpp](../../src/io/solver_arguments.cpp)、[application.cpp](../../src/runtime/application.cpp)、[postprocess.cpp](../../src/io/postprocess.cpp) |
+| case/control/output 与生命周期 | [case_reader.cpp](../../src/io/case_reader.cpp)、[case.cpp](../../src/runtime/case.cpp)、[case_output.cpp](../../src/io/case_output.cpp)、[runtime.cpp](../../src/runtime/runtime.cpp) |
+| 数值配置 | [numerics_reader.cpp](../../src/io/numerics_reader.cpp)、[equation_control_reader.cpp](../../src/io/equation_control_reader.cpp)、[methods.h](../../include/babelsim/methods.h)、[solver_control.cpp](../../src/core/solver_control.cpp) |
+| 网格/场/结果 | [mesh_reader.cpp](../../src/io/mesh_reader.cpp)、[field_reader.cpp](../../src/io/field_reader.cpp)、[parallel_writer.cpp](../../src/io/parallel_writer.cpp)、[result_reader.cpp](../../src/io/result_reader.cpp) |
 | 正式算法与模型 | [src/physics](../../src/physics/) |
 | 安装与构建 | [Makefile](../../Makefile)、[dependencies](../../dependencies/README.md) |
 | 示例运行 | [verify_examples.py](../examples/verify_examples.py) 与实际 JSON/日志 |

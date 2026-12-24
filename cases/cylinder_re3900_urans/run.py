@@ -66,7 +66,7 @@ def worker(manifest_path):
     started = time.monotonic()
     binary = Path(manifest.get('binary_path', str(REPO/'build/babelsim-solve')))
     command = ['mpirun', '-np', str(manifest['ranks']), '--bind-to', 'core', '--map-by', 'core',
-               str(binary), '-case', manifest['input_case'], '-time', label,
+               str(binary), '-case', manifest['input_case'], '-run', label,
                '-performance', str(directory/(label+'_performance'))]
     state = {**manifest, 'status': 'running', 'started_at': now(), 'worker_pid': os.getpid(),
              'command': command, 'solver_log': str(log_path), 'last_complete_time': None,
@@ -219,7 +219,7 @@ def main():
         shutil.copy2(CASE/name, inputs/name)
     text = (inputs/'output.bs').read_text()
     text = re.sub(r'(?m)^directory \S+$', 'directory results', text)
-    text = re.sub(r'(?m)^timeName \S+$', 'timeName '+args.label, text)
+    text = re.sub(r'(?m)^run \S+$', 'run '+args.label, text)
     if args.write_interval is not None:
         text = re.sub(r'(?m)^writeInterval \S+$', 'writeInterval '+str(args.write_interval), text)
     (inputs/'output.bs').write_text(text)

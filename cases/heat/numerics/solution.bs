@@ -1,6 +1,6 @@
-# temperature
-equation.temperature.kspType bcgs
-equation.temperature.pcType hypre
-equation.temperature.absoluteTolerance 1e-14
-equation.temperature.relativeTolerance 1e-10
-equation.temperature.maxIterations 1000
+linearSolver temperature {
+    method bicgstab
+    preconditioner hypre
+    absoluteTol 1e-14
+    relativeTol 1e-10
+}

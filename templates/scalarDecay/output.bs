@@ -1,0 +1,2 @@
+run baseline
+writeInterval 1
